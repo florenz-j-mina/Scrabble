@@ -511,7 +511,7 @@ private fun LoadingScreen() {
         verticalArrangement = Arrangement.Center
     ) {
         Text(
-            text = "Scrabble",
+            text = "Scrabble You",
             style = MaterialTheme.typography.displaySmall,
             fontWeight = FontWeight.Bold
         )
@@ -574,7 +574,7 @@ private fun SetupScreen(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Text(
-                text = "Scrabble",
+                text = "Scrabble You",
                 style = MaterialTheme.typography.displayMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.primary

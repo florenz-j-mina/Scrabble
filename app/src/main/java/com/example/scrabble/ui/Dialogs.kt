@@ -678,11 +678,18 @@ fun TileDistributionCard(
     onDismiss: () -> Unit
 ) {
     val letterCounts = IntArray(26)
+    var vowelCount = 0
+    var consonantCount = 0
     var blankCount = 0
     for (tile in unseenTiles) {
         val ch = tile.letter
-        if (ch == null) blankCount++
-        else if (ch in 'A'..'Z') letterCounts[ch - 'A']++
+        when {
+            ch == null -> blankCount++
+            ch in 'A'..'Z' -> {
+                letterCounts[ch - 'A']++
+                if (ch in "AEIOU") vowelCount++ else consonantCount++
+            }
+        }
     }
 
     Surface(
@@ -718,6 +725,20 @@ fun TileDistributionCard(
                 TextButton(onClick = onDismiss) {
                     Text("Done")
                 }
+            }
+
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = "Vowels: $vowelCount · Consonants: $consonantCount",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                )
             }
 
             FlowRow(
@@ -1041,7 +1062,7 @@ fun ExitConfirmCard(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
-                text = "Exit Scrabble?",
+                text = "Exit Scrabble You?",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold
             )
