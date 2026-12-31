@@ -45,20 +45,32 @@ jobs:
       - name: Build offline definitions asset
         run: |
           mkdir -p app/src/main/assets
-          if [ ! -f app/src/main/assets/definitions.tsv.gz ]; then
-            curl -fsSL https://raw.githubusercontent.com/CloudBytes-Academy/English-Dictionary-Open-Source/main/v2/dictionary.jsonl.gz \
-              -o /tmp/dictionary.jsonl.gz
-            python3 - <<'PY'
+          out_path="app/src/main/assets/definitions.bin"
+          curl -fsSL https://raw.githubusercontent.com/CloudBytes-Academy/English-Dictionary-Open-Source/main/v2/dictionary.jsonl.gz \
+            -o /tmp/dictionary.jsonl.gz
+          python3 - <<'PY'
           import gzip
           import json
           import os
           import re
+          import sys
           from collections import defaultdict
+
+          src_path = "/tmp/dictionary.jsonl.gz"
+          out_path = "app/src/main/assets/definitions.bin"
+          tmp_path = out_path + ".tmp"
 
           word_re = re.compile(r"^[A-Z]{2,}$")
           ws_re = re.compile(r"\s+")
           max_def_len = 160
           max_defs_per_word = 2
+          min_word_count = 100_000
+
+          def clean_text(value) -> str:
+              if not isinstance(value, str):
+                  return ""
+              text = ws_re.sub(" ", value).replace("|", "/").replace("\t", " ").strip()
+              return text
 
           def shorten(text: str) -> str:
               if len(text) <= max_def_len:
@@ -66,45 +78,115 @@ jobs:
               cut = text[:max_def_len].rsplit(" ", 1)[0].rstrip(" ,;:-")
               return (cut if cut else text[:max_def_len]) + "…"
 
+          def pick_pos(obj: dict, fallback: str) -> str:
+              for key in ("partOfSpeech", "pos", "wordtype"):
+                  val = clean_text(obj.get(key))
+                  if val:
+                      return val.lower()
+              return fallback
+
+          def extract_defs(obj, inherited_pos: str = ""):
+              if isinstance(obj, str):
+                  text = clean_text(obj)
+                  if text:
+                      yield (inherited_pos, text)
+                  return
+              if isinstance(obj, list):
+                  for item in obj:
+                      yield from extract_defs(item, inherited_pos)
+                  return
+              if not isinstance(obj, dict):
+                  return
+
+              pos = pick_pos(obj, inherited_pos)
+
+              for text_key in ("definition", "gloss", "text"):
+                  if text_key in obj:
+                      val = obj[text_key]
+                      if isinstance(val, str):
+                          text = clean_text(val)
+                          if text:
+                              yield (pos, text)
+                      elif isinstance(val, (dict, list)):
+                          yield from extract_defs(val, pos)
+
+              for nested_key in ("definitions", "meanings", "senses", "glosses"):
+                  nested = obj.get(nested_key)
+                  if isinstance(nested, (list, dict)):
+                      yield from extract_defs(nested, pos)
+
           entries = defaultdict(list)
           seen = defaultdict(set)
+          raw_lines = 0
+          first_keys = None
 
-          with gzip.open("/tmp/dictionary.jsonl.gz", "rt", encoding="utf-8") as src:
+          with gzip.open(src_path, "rt", encoding="utf-8") as src:
               for line in src:
                   if not line.strip():
                       continue
+                  raw_lines += 1
                   row = json.loads(line)
-                  word = (row.get("word") or "").strip().upper()
+                  if first_keys is None and isinstance(row, dict):
+                      first_keys = list(row.keys())
+                      print(f"First JSON row keys: {first_keys}")
+                  if not isinstance(row, dict):
+                      continue
+
+                  word = clean_text(row.get("word") or row.get("headword") or row.get("term")).upper()
                   if not word_re.match(word):
                       continue
                   if len(entries[word]) >= max_defs_per_word:
                       continue
-                  raw_def = ws_re.sub(" ", (row.get("definition") or "")).replace("|", "/").replace("\t", " ").strip()
-                  if not raw_def:
-                      continue
-                  pos = ws_re.sub(" ", (row.get("pos") or "")).strip().lower()
-                  formatted = f"({pos}) {shorten(raw_def)}" if pos else shorten(raw_def)
-                  key = formatted.lower()
-                  if key in seen[word]:
-                      continue
-                  seen[word].add(key)
-                  entries[word].append(formatted)
 
-          out_path = "app/src/main/assets/definitions.tsv.gz"
-          tmp_path = out_path + ".tmp"
+                  for pos, def_text in extract_defs(row):
+                      if len(entries[word]) >= max_defs_per_word:
+                          break
+                      formatted = f"({pos}) {shorten(def_text)}" if pos else shorten(def_text)
+                      dedupe_key = formatted.lower()
+                      if dedupe_key in seen[word]:
+                          continue
+                      seen[word].add(dedupe_key)
+                      entries[word].append(formatted)
+
+          os.remove(src_path)
+
+          print(f"Processed {raw_lines:,} JSONL rows -> {len(entries):,} unique A-Z words")
+          if len(entries) < min_word_count:
+              if os.path.exists(tmp_path):
+                  os.remove(tmp_path)
+              print(
+                  f"ERROR: Only {len(entries):,} defined words extracted (minimum required: {min_word_count:,}).",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+
           with open(tmp_path, "wb") as raw_out:
               with gzip.GzipFile(filename="definitions.tsv", mode="wb", fileobj=raw_out, mtime=0) as gz:
                   for word in sorted(entries.keys()):
                       joined = " | ".join(entries[word])
                       gz.write(f"{word}\t{joined}\n".encode("utf-8"))
           os.replace(tmp_path, out_path)
-          os.remove("/tmp/dictionary.jsonl.gz")
 
-          print(f"Generated {out_path}: {len(entries):,} words, {os.path.getsize(out_path):,} bytes")
-          if len(entries) < 50_000:
-              raise SystemExit(f"Unexpectedly small definition count: {len(entries)}")
+          line_count = 0
+          sample_lines = []
+          with gzip.open(out_path, "rt", encoding="utf-8") as check:
+              for line in check:
+                  line_count += 1
+                  if len(sample_lines) < 3:
+                      sample_lines.append(line.rstrip("\n"))
+
+          print(f"Generated {out_path}: {line_count:,} lines, {os.path.getsize(out_path):,} bytes")
+          print("First 3 TSV lines:")
+          for sample in sample_lines:
+              print(f"  {sample}")
+
+          if line_count < min_word_count:
+              print(
+                  f"ERROR: Written TSV has only {line_count:,} lines (minimum required: {min_word_count:,}).",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
           PY
-          fi
 
       - name: Set up Gradle 9.9.4
         uses: gradle/actions/setup-gradle@v6
