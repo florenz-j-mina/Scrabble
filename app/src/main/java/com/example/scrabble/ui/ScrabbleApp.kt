@@ -1,5 +1,7 @@
 package com.example.scrabble.ui
 
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.compose.rememberLauncherForActivityResult
 import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -77,7 +79,16 @@ fun ScrabbleApp(viewModel: GameViewModel) {
     val floatingHalfPx = with(density) { 24.dp.toPx() }
     val edgePanMarginPx = with(density) { 38.dp.toPx() }
 
+    val localFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importLocalWordList(uri)
+        }
+    }
+
     val overlayOpen = state.showSettingsMenu ||
+        state.showWordListBrowser ||
         state.pendingBlankPosition != null ||
         state.showSwapSheet ||
         state.showNewGameConfirm ||
@@ -96,6 +107,11 @@ fun ScrabbleApp(viewModel: GameViewModel) {
             state.pendingBlankPosition != null -> viewModel.dismissBlankPicker()
             state.showSwapSheet -> viewModel.closeSwapSheet()
             state.showNewGameConfirm -> viewModel.requestNewGameDialog(false)
+            state.showWordListBrowser -> {
+                if (state.downloadingEntryPath == null && !state.isUpdatingWordList) {
+                    viewModel.closeWordListBrowser()
+                }
+            }
             state.showSettingsMenu -> viewModel.closeSettingsMenu()
             else -> viewModel.requestExitDialog(true)
         }
@@ -237,6 +253,11 @@ fun ScrabbleApp(viewModel: GameViewModel) {
                             state.pendingBlankPosition != null -> viewModel.dismissBlankPicker()
                             state.showSwapSheet -> viewModel.closeSwapSheet()
                             state.showNewGameConfirm -> viewModel.requestNewGameDialog(false)
+                            state.showWordListBrowser -> {
+                                if (state.downloadingEntryPath == null && !state.isUpdatingWordList) {
+                                    viewModel.closeWordListBrowser()
+                                }
+                            }
                             state.showSettingsMenu -> viewModel.closeSettingsMenu()
                         }
                     }
@@ -261,7 +282,7 @@ fun ScrabbleApp(viewModel: GameViewModel) {
         }
 
         AnimatedVisibility(
-            visible = state.showSettingsMenu,
+            visible = state.showSettingsMenu && !state.showWordListBrowser,
             enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec(), initialScale = 0.92f),
             exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.94f),
             modifier = Modifier.align(Alignment.Center)
@@ -277,9 +298,17 @@ fun ScrabbleApp(viewModel: GameViewModel) {
                     haptics.tap()
                     viewModel.selectWordList(option)
                 },
+                onOpenBrowse = {
+                    haptics.tap()
+                    viewModel.openWordListBrowser()
+                },
                 onUpdateWordList = {
                     haptics.tap()
-                    viewModel.updateSelectedWordList()
+                    if (state.settings.isLocalCustomActive) {
+                        localFileLauncher.launch(arrayOf("text/plain", "*/*"))
+                    } else {
+                        viewModel.updateSelectedWordList()
+                    }
                 },
                 onSelectBoardColorStyle = { style ->
                     haptics.tap()
@@ -300,6 +329,38 @@ fun ScrabbleApp(viewModel: GameViewModel) {
                 onDismiss = {
                     haptics.tap()
                     viewModel.closeSettingsMenu()
+                }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = state.showWordListBrowser,
+            enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec(), initialScale = 0.94f),
+            exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.95f),
+            modifier = Modifier.align(Alignment.Center)
+        ) {
+            val activeRelPath = state.settings.customWordList?.relativePath
+                ?: state.settings.wordList.relativePath
+            WordListBrowserCard(
+                entries = state.catalogEntries,
+                isLoadingCatalog = state.isLoadingCatalog,
+                catalogError = state.catalogError,
+                downloadingEntryPath = state.downloadingEntryPath,
+                browserError = state.browserError,
+                activeRelativePath = if (state.settings.isLocalCustomActive) null else activeRelPath,
+                isImportingLocal = state.isUpdatingWordList,
+                onRetryCatalog = viewModel::fetchCatalog,
+                onSelectEntry = { entry ->
+                    haptics.tap()
+                    viewModel.downloadAndActivateEntry(entry)
+                },
+                onImportLocalFile = {
+                    haptics.tap()
+                    localFileLauncher.launch(arrayOf("text/plain", "*/*"))
+                },
+                onDismiss = {
+                    haptics.tap()
+                    viewModel.closeWordListBrowser()
                 }
             )
         }

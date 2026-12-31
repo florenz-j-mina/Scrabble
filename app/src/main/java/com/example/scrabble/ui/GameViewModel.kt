@@ -1,15 +1,20 @@
 package com.example.scrabble.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.scrabble.data.ActiveCustomWordList
 import com.example.scrabble.data.AppSettings
 import com.example.scrabble.data.AssetDictionaryLoader
 import com.example.scrabble.data.BoardColorStyle
+import com.example.scrabble.data.DictionaryCatalog
 import com.example.scrabble.data.GameStorage
+import com.example.scrabble.data.RemoteDictionaryEntry
 import com.example.scrabble.data.SavedGameData
 import com.example.scrabble.data.SettingsStore
 import com.example.scrabble.data.WordListOption
+import com.example.scrabble.data.WordListSource
 import com.example.scrabble.game.Dictionary
 import com.example.scrabble.game.GameState
 import com.example.scrabble.game.MoveResult
@@ -31,6 +36,12 @@ data class ScrabbleUiState(
     val wordCount: Int = 0,
     val isUpdatingWordList: Boolean = false,
     val wordListStatus: String? = null,
+    val showWordListBrowser: Boolean = false,
+    val isLoadingCatalog: Boolean = false,
+    val catalogEntries: List<RemoteDictionaryEntry> = emptyList(),
+    val catalogError: String? = null,
+    val downloadingEntryPath: String? = null,
+    val browserError: String? = null,
     val game: GameState = ScrabbleEngine.newGame().copy(phase = TurnPhase.SETUP),
     val draftPlacements: List<PlacedTile> = emptyList(),
     val selectedRackTileId: Int? = null,
@@ -60,12 +71,24 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingDictionary = true, dictionaryError = null) }
             val app = getApplication<Application>()
-            val settings = SettingsStore.load(app)
+            var settings = SettingsStore.load(app)
             val savedGame = GameStorage.load(app)
 
-            runCatching {
-                AssetDictionaryLoader.load(app, settings.wordList)
-            }.onSuccess { loaded ->
+            val loadedResult = runCatching {
+                val custom = settings.customWordList
+                if (custom != null && AssetDictionaryLoader.hasCustomFile(app, custom)) {
+                    AssetDictionaryLoader.loadCustom(app, custom)
+                } else {
+                    if (custom != null) {
+                        // Fall back cleanly if a previously cached custom file disappeared
+                        settings = settings.copy(customWordList = null)
+                        SettingsStore.save(app, settings)
+                    }
+                    AssetDictionaryLoader.loadBundled(app, settings.wordList)
+                }
+            }
+
+            loadedResult.onSuccess { loaded ->
                 dictionary = loaded
                 val restoredGame = savedGame?.game?.takeIf { it.phase != TurnPhase.SETUP }
                 val restoredDraft = if (restoredGame != null) savedGame.draftPlacements else emptyList()
@@ -85,6 +108,25 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             }.onFailure { err ->
+                // Last-resort fallback to bundled CSW24 if custom list failed to parse
+                if (settings.customWordList != null) {
+                    val fallbackSettings = settings.copy(customWordList = null)
+                    runCatching {
+                        AssetDictionaryLoader.loadBundled(app, fallbackSettings.wordList)
+                    }.onSuccess { fallback ->
+                        dictionary = fallback
+                        SettingsStore.save(app, fallbackSettings)
+                        _uiState.update {
+                            it.copy(
+                                isLoadingDictionary = false,
+                                settings = fallbackSettings,
+                                wordCount = fallback.wordCount,
+                                wordListStatus = "Saved custom list reset to ${fallbackSettings.wordList.label}"
+                            )
+                        }
+                        return@launch
+                    }
+                }
                 _uiState.update {
                     it.copy(
                         isLoadingDictionary = false,
@@ -99,14 +141,17 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun selectWordList(option: WordListOption) {
         val current = _uiState.value
         if (current.game.phase != TurnPhase.SETUP) return
-        if (current.isUpdatingWordList) return
-        if (current.settings.wordList == option) return
+        if (current.isUpdatingWordList || current.downloadingEntryPath != null) return
+        if (current.settings.customWordList == null && current.settings.wordList == option) return
 
         viewModelScope.launch {
             val app = getApplication<Application>()
-            val updatedSettings = _uiState.value.settings.copy(wordList = option)
+            val updatedSettings = _uiState.value.settings.copy(
+                wordList = option,
+                customWordList = null
+            )
             runCatching {
-                AssetDictionaryLoader.load(app, option)
+                AssetDictionaryLoader.loadBundled(app, option)
             }.onSuccess { loaded ->
                 dictionary = loaded
                 SettingsStore.save(app, updatedSettings)
@@ -119,36 +164,204 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }.onFailure { err ->
                 _uiState.update {
+                    it.copy(wordListStatus = err.message ?: "Could not load ${option.label}")
+                }
+            }
+        }
+    }
+
+    fun openWordListBrowser() {
+        val current = _uiState.value
+        if (current.game.phase != TurnPhase.SETUP) return
+        _uiState.update {
+            it.copy(
+                showWordListBrowser = true,
+                browserError = null
+            )
+        }
+        if (current.catalogEntries.isEmpty() && !current.isLoadingCatalog) {
+            fetchCatalog()
+        }
+    }
+
+    fun closeWordListBrowser() {
+        _uiState.update {
+            it.copy(
+                showWordListBrowser = false,
+                browserError = null
+            )
+        }
+    }
+
+    fun fetchCatalog() {
+        if (_uiState.value.isLoadingCatalog) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingCatalog = true, catalogError = null) }
+            runCatching {
+                DictionaryCatalog.fetch()
+            }.onSuccess { entries ->
+                _uiState.update {
                     it.copy(
-                        wordListStatus = err.message ?: "Could not load ${option.label}"
+                        isLoadingCatalog = false,
+                        catalogEntries = entries,
+                        catalogError = null
+                    )
+                }
+            }.onFailure {
+                _uiState.update {
+                    it.copy(
+                        isLoadingCatalog = false,
+                        catalogError = "Couldn't load catalog. Check connection and retry."
                     )
                 }
             }
         }
     }
 
+    fun downloadAndActivateEntry(entry: RemoteDictionaryEntry) {
+        val current = _uiState.value
+        if (current.game.phase != TurnPhase.SETUP) return
+        if (current.downloadingEntryPath != null || current.isUpdatingWordList) return
+
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            _uiState.update {
+                it.copy(downloadingEntryPath = entry.relativePath, browserError = null)
+            }
+            val bundledMatch = WordListOption.fromRelativePath(entry.relativePath)
+            val result = runCatching {
+                if (bundledMatch != null) {
+                    AssetDictionaryLoader.updateBundledFromNetwork(app, bundledMatch)
+                } else {
+                    AssetDictionaryLoader.downloadRemoteDictionary(app, entry.relativePath)
+                }
+            }
+            result.onSuccess { loaded ->
+                if (_uiState.value.game.phase != TurnPhase.SETUP) {
+                    _uiState.update { it.copy(downloadingEntryPath = null, showWordListBrowser = false) }
+                    return@onSuccess
+                }
+                dictionary = loaded
+                val updatedSettings = if (bundledMatch != null) {
+                    _uiState.value.settings.copy(
+                        wordList = bundledMatch,
+                        customWordList = null
+                    )
+                } else {
+                    _uiState.value.settings.copy(
+                        customWordList = ActiveCustomWordList(
+                            source = WordListSource.REMOTE,
+                            name = entry.name,
+                            fileName = entry.fileName,
+                            relativePath = entry.relativePath,
+                            language = entry.language
+                        )
+                    )
+                }
+                SettingsStore.save(app, updatedSettings)
+                _uiState.update {
+                    it.copy(
+                        settings = updatedSettings,
+                        wordCount = loaded.wordCount,
+                        downloadingEntryPath = null,
+                        showWordListBrowser = false,
+                        browserError = null,
+                        wordListStatus = "Loaded ${if (bundledMatch != null) bundledMatch.label else entry.name}"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        downloadingEntryPath = null,
+                        browserError = err.message ?: "Download failed"
+                    )
+                }
+            }
+        }
+    }
+
+    fun importLocalWordList(uri: Uri) {
+        val current = _uiState.value
+        if (current.game.phase != TurnPhase.SETUP) return
+        if (current.downloadingEntryPath != null || current.isUpdatingWordList) return
+
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            _uiState.update {
+                it.copy(isUpdatingWordList = true, browserError = null, wordListStatus = "Importing…")
+            }
+            runCatching {
+                AssetDictionaryLoader.importLocalFile(app, uri)
+            }.onSuccess { (loaded, displayName) ->
+                if (_uiState.value.game.phase != TurnPhase.SETUP) {
+                    _uiState.update { it.copy(isUpdatingWordList = false, wordListStatus = null) }
+                    return@onSuccess
+                }
+                dictionary = loaded
+                val updatedSettings = _uiState.value.settings.copy(
+                    customWordList = ActiveCustomWordList(
+                        source = WordListSource.LOCAL,
+                        name = displayName,
+                        fileName = displayName
+                    )
+                )
+                SettingsStore.save(app, updatedSettings)
+                _uiState.update {
+                    it.copy(
+                        settings = updatedSettings,
+                        wordCount = loaded.wordCount,
+                        isUpdatingWordList = false,
+                        showWordListBrowser = false,
+                        browserError = null,
+                        wordListStatus = "Imported $displayName"
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(
+                        isUpdatingWordList = false,
+                        browserError = err.message ?: "Couldn't import file",
+                        wordListStatus = err.message ?: "Import failed"
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Re-downloads the active bundled or scrabble-dictionaries word list.
+     * (When a local custom file is active, the UI opens OpenDocument to re-pick it.)
+     */
     fun updateSelectedWordList() {
         val current = _uiState.value
         if (current.game.phase != TurnPhase.SETUP) return
-        if (current.isUpdatingWordList) return
-        val option = current.settings.wordList
+        if (current.isUpdatingWordList || current.downloadingEntryPath != null) return
+
+        val custom = current.settings.customWordList
+        val label = custom?.name ?: current.settings.wordList.label
 
         viewModelScope.launch {
+            val app = getApplication<Application>()
             _uiState.update {
                 it.copy(
                     isUpdatingWordList = true,
-                    wordListStatus = "Updating ${option.label}…"
+                    wordListStatus = "Updating $label…"
                 )
             }
-            runCatching {
-                AssetDictionaryLoader.updateFromNetwork(getApplication(), option)
-            }.onSuccess { loaded ->
+            val result = runCatching {
+                if (custom != null && custom.source == WordListSource.REMOTE && custom.relativePath != null) {
+                    AssetDictionaryLoader.downloadRemoteDictionary(app, custom.relativePath)
+                } else {
+                    AssetDictionaryLoader.updateBundledFromNetwork(app, current.settings.wordList)
+                }
+            }
+            result.onSuccess { loaded ->
                 if (_uiState.value.game.phase == TurnPhase.SETUP) dictionary = loaded
                 _uiState.update {
                     it.copy(
                         isUpdatingWordList = false,
                         wordCount = loaded.wordCount,
-                        wordListStatus = "${option.label} updated"
+                        wordListStatus = "$label updated"
                     )
                 }
             }.onFailure {
@@ -188,6 +401,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update {
             it.copy(
                 showSettingsMenu = false,
+                showWordListBrowser = false,
+                browserError = null,
                 wordListStatus = if (it.isUpdatingWordList) it.wordListStatus else null
             )
         }
@@ -213,11 +428,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 movePreview = null,
                 hoverPreview = null,
                 showSettingsMenu = false,
+                showWordListBrowser = false,
                 showSwapSheet = false,
                 swapSelectionIds = emptySet(),
                 showNewGameConfirm = false,
                 showExitConfirm = false,
                 wordListStatus = null,
+                browserError = null,
                 errorBannerMessage = null
             )
         }
@@ -642,7 +859,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun requestNewGameDialog(show: Boolean) {
-        _uiState.update { it.copy(showSettingsMenu = false, showNewGameConfirm = show) }
+        _uiState.update { it.copy(showSettingsMenu = false, showWordListBrowser = false, showNewGameConfirm = show) }
     }
 
     fun returnToSetup() {
@@ -654,8 +871,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 movePreview = null,
                 hoverPreview = null,
                 showSettingsMenu = false,
+                showWordListBrowser = false,
                 showNewGameConfirm = false,
                 wordListStatus = null,
+                browserError = null,
                 errorBannerMessage = null
             )
         }
