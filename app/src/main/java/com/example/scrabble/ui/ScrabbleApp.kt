@@ -688,11 +688,13 @@ private fun PlayingScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -768,7 +770,8 @@ private fun PlayingScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f),
+                .weight(1f)
+                .padding(horizontal = 4.dp),
             contentAlignment = Alignment.Center
         ) {
             ScrabbleBoard(
@@ -801,65 +804,71 @@ private fun PlayingScreen(
             )
         }
 
-        TurnFeedbackBanner(
-            activePreview = bannerPreview,
-            errorBannerMessage = bannerError
-        )
+        Box(modifier = Modifier.padding(horizontal = 12.dp)) {
+            TurnFeedbackBanner(
+                activePreview = bannerPreview,
+                errorBannerMessage = bannerError
+            )
+        }
 
-        TileRack(
-            rack = game.activePlayer.rack,
-            placedIds = placedIds,
-            selectedTileId = state.selectedRackTileId,
-            dragController = dragController,
-            onTileClick = { tile ->
-                haptics.tap()
-                viewModel.onRackTileClick(tile)
-            },
-            onStartRackDrag = { tile, index, rootPos ->
-                haptics.tap()
-                dragController.start(
-                    tile = tile,
-                    origin = DragOrigin.FromRack(index),
-                    rootPos = rootPos,
-                    boardLiftPx = boardLiftPx
-                )
-            },
-            onDragMove = onDragMove,
-            onDragEnd = onDragEnd,
-            onShuffle = {
-                haptics.tap()
-                viewModel.shuffleRack()
-            },
-            onRecall = {
-                haptics.place()
-                viewModel.recallAllDraft()
-            }
-        )
-
-        TurnActionBar(
-            activePreview = state.movePreview,
-            canSwap = game.canSwap,
-            hasDraft = state.draftPlacements.isNotEmpty(),
-            onPass = {
-                haptics.tap()
-                viewModel.passTurn()
-            },
-            onSwap = {
-                haptics.tap()
-                viewModel.openSwapSheet()
-            },
-            onRecall = {
-                haptics.place()
-                viewModel.recallAllDraft()
-            },
-            onPlay = {
-                if (viewModel.playDraftMove()) {
-                    haptics.success()
-                } else {
-                    haptics.error()
+        Box(modifier = Modifier.padding(horizontal = 12.dp)) {
+            TileRack(
+                rack = game.activePlayer.rack,
+                placedIds = placedIds,
+                selectedTileId = state.selectedRackTileId,
+                dragController = dragController,
+                onTileClick = { tile ->
+                    haptics.tap()
+                    viewModel.onRackTileClick(tile)
+                },
+                onStartRackDrag = { tile, index, rootPos ->
+                    haptics.tap()
+                    dragController.start(
+                        tile = tile,
+                        origin = DragOrigin.FromRack(index),
+                        rootPos = rootPos,
+                        boardLiftPx = boardLiftPx
+                    )
+                },
+                onDragMove = onDragMove,
+                onDragEnd = onDragEnd,
+                onShuffle = {
+                    haptics.tap()
+                    viewModel.shuffleRack()
+                },
+                onRecall = {
+                    haptics.place()
+                    viewModel.recallAllDraft()
                 }
-            }
-        )
+            )
+        }
+
+        Box(modifier = Modifier.padding(horizontal = 12.dp)) {
+            TurnActionBar(
+                activePreview = state.movePreview,
+                canSwap = game.canSwap,
+                hasDraft = state.draftPlacements.isNotEmpty(),
+                onPass = {
+                    haptics.tap()
+                    viewModel.passTurn()
+                },
+                onSwap = {
+                    haptics.tap()
+                    viewModel.openSwapSheet()
+                },
+                onRecall = {
+                    haptics.place()
+                    viewModel.recallAllDraft()
+                },
+                onPlay = {
+                    if (viewModel.playDraftMove()) {
+                        haptics.success()
+                    } else {
+                        haptics.error()
+                    }
+                }
+            )
+        }
     }
 }
 

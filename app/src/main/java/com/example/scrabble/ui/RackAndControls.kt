@@ -48,12 +48,23 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.scrabble.game.MoveResult
 import com.example.scrabble.game.Tile
+
+private val CenteredTileLineStyle = LineHeightStyle(
+    alignment = LineHeightStyle.Alignment.Center,
+    trim = LineHeightStyle.Trim.Both
+)
+
+private val NoFontPadding = PlatformTextStyle(includeFontPadding = false)
 
 @Composable
 fun TurnFeedbackBanner(
@@ -302,7 +313,6 @@ private fun RackTileChip(
         animationSpec = motion.fastSpatialSpec(),
         label = "tileLift"
     )
-    // Restored previous Material 3 tonal tile palette (dark in dark theme, crisp surface in light)
     val bgColor by animateColorAsState(
         targetValue = when {
             isPlaced || isBeingDragged -> scheme.surfaceContainerLowest.copy(alpha = 0.45f)
@@ -341,19 +351,31 @@ private fun RackTileChip(
             Box(modifier = Modifier.fillMaxSize()) {
                 Text(
                     text = tile.letter?.toString() ?: "★",
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.Bold,
+                    style = TextStyle(
+                        color = fgColor,
+                        fontSize = 20.sp,
+                        lineHeight = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        platformStyle = NoFontPadding,
+                        lineHeightStyle = CenteredTileLineStyle
+                    ),
                     modifier = Modifier.align(Alignment.Center)
                 )
                 if (!tile.isBlank) {
                     Text(
                         text = tile.points.toString(),
-                        fontSize = 9.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = fgColor.copy(alpha = 0.78f),
+                        style = TextStyle(
+                            color = fgColor.copy(alpha = 0.72f),
+                            fontSize = 9.sp,
+                            lineHeight = 9.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            platformStyle = NoFontPadding,
+                            lineHeightStyle = CenteredTileLineStyle
+                        ),
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(end = 3.dp, bottom = 2.dp)
+                            .padding(end = 3.dp, bottom = 2.5.dp)
                     )
                 }
             }
@@ -379,19 +401,31 @@ fun FloatingDraggedTile(
         Box(modifier = Modifier.fillMaxSize()) {
             Text(
                 text = (tile.letter ?: displayLetterOverride ?: '★').toString(),
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
+                style = TextStyle(
+                    color = scheme.onPrimary,
+                    fontSize = 22.sp,
+                    lineHeight = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    textAlign = TextAlign.Center,
+                    platformStyle = NoFontPadding,
+                    lineHeightStyle = CenteredTileLineStyle
+                ),
                 modifier = Modifier.align(Alignment.Center)
             )
             if (!tile.isBlank) {
                 Text(
                     text = tile.points.toString(),
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = scheme.onPrimary.copy(alpha = 0.82f),
+                    style = TextStyle(
+                        color = scheme.onPrimary.copy(alpha = 0.8f),
+                        fontSize = 9.5.sp,
+                        lineHeight = 9.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        platformStyle = NoFontPadding,
+                        lineHeightStyle = CenteredTileLineStyle
+                    ),
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(end = 4.dp, bottom = 2.dp)
+                        .padding(end = 4.dp, bottom = 2.5.dp)
                 )
             }
         }

@@ -55,8 +55,13 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.scrabble.data.BoardColorStyle
@@ -66,8 +71,14 @@ import com.example.scrabble.game.Position
 import com.example.scrabble.game.PremiumType
 import com.example.scrabble.game.Tile
 
+private val CenteredLineHeightStyle = LineHeightStyle(
+    alignment = LineHeightStyle.Alignment.Center,
+    trim = LineHeightStyle.Trim.Both
+)
+
+private val TightPlatformStyle = PlatformTextStyle(includeFontPadding = false)
+
 private data class BoardPalette(
-    val boardBg: Color,
     val normalCell: Color,
     val twCell: Color,
     val twLabel: Color,
@@ -89,72 +100,95 @@ private fun resolveBoardPalette(
     scheme: ColorScheme,
     darkTheme: Boolean
 ): BoardPalette {
-    // High-contrast, borderless placed tile surface tuned for both light and dark themes
+    // Placed tiles use clearly higher luminance/contrast than every empty & premium square
+    // in both Light and Dark themes so TL/DW squares can never resemble placed tiles.
     val placedBg = if (darkTheme) {
-        lerp(scheme.surfaceBright, scheme.onSurface, 0.14f)
+        lerp(scheme.onSurface, scheme.surfaceBright, 0.24f)
     } else {
         scheme.surfaceContainerLowest
     }
+    val placedFg = if (darkTheme) {
+        scheme.surfaceContainerLowest
+    } else {
+        scheme.onSurface
+    }
 
     return when (style) {
-        BoardColorStyle.MATERIAL_3 -> BoardPalette(
-            boardBg = scheme.surfaceContainerHighest,
-            normalCell = scheme.surfaceContainerLow,
-            twCell = scheme.errorContainer,
-            twLabel = scheme.onErrorContainer.copy(alpha = 0.85f),
-            dwCell = scheme.tertiaryContainer,
-            dwLabel = scheme.onTertiaryContainer.copy(alpha = 0.85f),
-            tlCell = scheme.primaryContainer,
-            tlLabel = scheme.onPrimaryContainer.copy(alpha = 0.85f),
-            dlCell = scheme.secondaryContainer,
-            dlLabel = scheme.onSecondaryContainer.copy(alpha = 0.85f),
-            placedTileBg = placedBg,
-            placedTileFg = scheme.onSurface,
-            draftTileBg = scheme.primary,
-            draftTileFg = scheme.onPrimary,
-            lastTurnAccent = scheme.tertiary
-        )
+        BoardColorStyle.MATERIAL_3 -> if (darkTheme) {
+            val sink = scheme.surfaceContainerLowest
+            BoardPalette(
+                normalCell = scheme.surfaceContainerLow,
+                twCell = lerp(scheme.errorContainer, sink, 0.26f),
+                twLabel = scheme.onErrorContainer.copy(alpha = 0.72f),
+                dwCell = lerp(scheme.tertiaryContainer, sink, 0.26f),
+                dwLabel = scheme.onTertiaryContainer.copy(alpha = 0.72f),
+                tlCell = lerp(scheme.primaryContainer, sink, 0.26f),
+                tlLabel = scheme.onPrimaryContainer.copy(alpha = 0.72f),
+                dlCell = lerp(scheme.secondaryContainer, sink, 0.26f),
+                dlLabel = scheme.onSecondaryContainer.copy(alpha = 0.72f),
+                placedTileBg = placedBg,
+                placedTileFg = placedFg,
+                draftTileBg = scheme.primary,
+                draftTileFg = scheme.onPrimary,
+                lastTurnAccent = scheme.tertiary
+            )
+        } else {
+            // Deepen pastel containers slightly so crisp white placed tiles pop clearly above them
+            val shade = scheme.onSurface
+            BoardPalette(
+                normalCell = lerp(scheme.surfaceContainerHigh, scheme.surfaceContainer, 0.45f),
+                twCell = lerp(scheme.errorContainer, shade, 0.12f),
+                twLabel = scheme.onErrorContainer.copy(alpha = 0.78f),
+                dwCell = lerp(scheme.tertiaryContainer, shade, 0.12f),
+                dwLabel = scheme.onTertiaryContainer.copy(alpha = 0.78f),
+                tlCell = lerp(scheme.primaryContainer, shade, 0.12f),
+                tlLabel = scheme.onPrimaryContainer.copy(alpha = 0.78f),
+                dlCell = lerp(scheme.secondaryContainer, shade, 0.12f),
+                dlLabel = scheme.onSecondaryContainer.copy(alpha = 0.78f),
+                placedTileBg = placedBg,
+                placedTileFg = placedFg,
+                draftTileBg = scheme.primary,
+                draftTileFg = scheme.onPrimary,
+                lastTurnAccent = scheme.tertiary
+            )
+        }
 
-        BoardColorStyle.CLASSIC -> {
-            // Toned-down minimalist official Scrabble hues softly blended with the active theme
-            val base = scheme.surfaceContainerLow
-            if (darkTheme) {
-                BoardPalette(
-                    boardBg = lerp(scheme.surfaceContainerHighest, Color(0xFF23322A), 0.24f),
-                    normalCell = lerp(base, Color(0xFF395244), 0.30f),
-                    twCell = lerp(base, Color(0xFFB8524F), 0.36f),
-                    twLabel = lerp(scheme.onSurface, Color(0xFFFFC8C4), 0.50f).copy(alpha = 0.86f),
-                    dwCell = lerp(base, Color(0xFFCC8288), 0.30f),
-                    dwLabel = lerp(scheme.onSurface, Color(0xFFFFD8DB), 0.50f).copy(alpha = 0.86f),
-                    tlCell = lerp(base, Color(0xFF36739C), 0.36f),
-                    tlLabel = lerp(scheme.onSurface, Color(0xFFC2E3FA), 0.50f).copy(alpha = 0.86f),
-                    dlCell = lerp(base, Color(0xFF6DA1BD), 0.30f),
-                    dlLabel = lerp(scheme.onSurface, Color(0xFFD5EEFC), 0.50f).copy(alpha = 0.86f),
-                    placedTileBg = placedBg,
-                    placedTileFg = scheme.onSurface,
-                    draftTileBg = scheme.primary,
-                    draftTileFg = scheme.onPrimary,
-                    lastTurnAccent = scheme.tertiary
-                )
-            } else {
-                BoardPalette(
-                    boardBg = lerp(scheme.surfaceContainerHighest, Color(0xFF425B4C), 0.14f),
-                    normalCell = lerp(base, Color(0xFF5D806B), 0.24f),
-                    twCell = lerp(base, Color(0xFFC95A56), 0.38f),
-                    twLabel = lerp(scheme.onSurface, Color(0xFF7D2421), 0.65f).copy(alpha = 0.86f),
-                    dwCell = lerp(base, Color(0xFFDC949A), 0.42f),
-                    dwLabel = lerp(scheme.onSurface, Color(0xFF7A363D), 0.65f).copy(alpha = 0.86f),
-                    tlCell = lerp(base, Color(0xFF3E7CA6), 0.38f),
-                    tlLabel = lerp(scheme.onSurface, Color(0xFF1A4A6B), 0.65f).copy(alpha = 0.86f),
-                    dlCell = lerp(base, Color(0xFF83B4CC), 0.42f),
-                    dlLabel = lerp(scheme.onSurface, Color(0xFF28556C), 0.65f).copy(alpha = 0.86f),
-                    placedTileBg = placedBg,
-                    placedTileFg = scheme.onSurface,
-                    draftTileBg = scheme.primary,
-                    draftTileFg = scheme.onPrimary,
-                    lastTurnAccent = scheme.tertiary
-                )
-            }
+        BoardColorStyle.CLASSIC -> if (darkTheme) {
+            val base = scheme.surfaceContainerLowest
+            BoardPalette(
+                normalCell = lerp(base, Color(0xFF354B3E), 0.34f),
+                twCell = lerp(base, Color(0xFFA94744), 0.38f),
+                twLabel = lerp(scheme.onSurface, Color(0xFFFFC8C4), 0.45f).copy(alpha = 0.72f),
+                dwCell = lerp(base, Color(0xFFB66C74), 0.34f),
+                dwLabel = lerp(scheme.onSurface, Color(0xFFFFD8DB), 0.45f).copy(alpha = 0.72f),
+                tlCell = lerp(base, Color(0xFF326A90), 0.38f),
+                tlLabel = lerp(scheme.onSurface, Color(0xFFC2E3FA), 0.45f).copy(alpha = 0.72f),
+                dlCell = lerp(base, Color(0xFF5E8FA9), 0.34f),
+                dlLabel = lerp(scheme.onSurface, Color(0xFFD5EEFC), 0.45f).copy(alpha = 0.72f),
+                placedTileBg = placedBg,
+                placedTileFg = placedFg,
+                draftTileBg = scheme.primary,
+                draftTileFg = scheme.onPrimary,
+                lastTurnAccent = scheme.tertiary
+            )
+        } else {
+            val base = scheme.surfaceContainer
+            BoardPalette(
+                normalCell = lerp(base, Color(0xFF5D806B), 0.28f),
+                twCell = lerp(base, Color(0xFFC95A56), 0.44f),
+                twLabel = lerp(scheme.onSurface, Color(0xFF7D2421), 0.65f).copy(alpha = 0.78f),
+                dwCell = lerp(base, Color(0xFFDC8C93), 0.44f),
+                dwLabel = lerp(scheme.onSurface, Color(0xFF7A363D), 0.65f).copy(alpha = 0.78f),
+                tlCell = lerp(base, Color(0xFF3E7CA6), 0.44f),
+                tlLabel = lerp(scheme.onSurface, Color(0xFF1A4A6B), 0.65f).copy(alpha = 0.78f),
+                dlCell = lerp(base, Color(0xFF7CB0C9), 0.44f),
+                dlLabel = lerp(scheme.onSurface, Color(0xFF28556C), 0.65f).copy(alpha = 0.78f),
+                placedTileBg = placedBg,
+                placedTileFg = placedFg,
+                draftTileBg = scheme.primary,
+                draftTileFg = scheme.onPrimary,
+                lastTurnAccent = scheme.tertiary
+            )
         }
     }
 }
@@ -183,13 +217,11 @@ fun ScrabbleBoard(
         resolveBoardPalette(boardColorStyle, scheme, darkTheme)
     }
 
-    val gridInnerPadding = 3.dp
+    val gridInnerPadding = 2.dp
     val gridInnerPaddingPx = with(density) { gridInnerPadding.toPx() }
-    val framePadding = 8.dp
-    val frameShape = RoundedCornerShape(18.dp)
-    val innerClipShape = RoundedCornerShape(8.dp)
-    val fadeColor = palette.boardBg.copy(alpha = 0.58f)
-    val fadeThicknessPx = with(density) { 20.dp.toPx() }
+    val viewportClipShape = RoundedCornerShape(6.dp)
+    val fadeColor = scheme.background.copy(alpha = 0.68f)
+    val fadeThicknessPx = with(density) { 22.dp.toPx() }
 
     val latestDraftMap by rememberUpdatedState(draftMap)
     val latestHasSelected by rememberUpdatedState(hasSelectedRackTile)
@@ -204,24 +236,31 @@ fun ScrabbleBoard(
 
     val draggingBoardOriginPos = (dragController.origin as? DragOrigin.FromBoard)?.position
 
+    // Read inside graphicsLayer lambda so pinch/auto-zoom smoothly fades point digits
+    // without recomposing all 225 board cells on every frame.
+    val pointAlphaProvider = remember(transform) {
+        {
+            val t = ((transform.scale - 1.2f) / 0.35f).coerceIn(0f, 1f)
+            t * 0.54f
+        }
+    }
+
+    // No outer grey frame — the 15x15 grid sits directly on the main screen background.
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(1f)
-            .background(palette.boardBg, frameShape)
-            .padding(framePadding)
     ) {
         val gridWidthDp = maxWidth
-        // Slightly larger gap so adjacent pieces clearly read as separate tiles
         val gap = 2.5.dp
-        val cellTextSize = (gridWidthDp.value / 28.5f).coerceIn(9.5f, 14.5f).sp
-        val pointTextSize = (gridWidthDp.value / 70f).coerceIn(4.8f, 6.8f).sp
+        val cellTextSize = (gridWidthDp.value / 27.5f).coerceIn(10f, 15.5f).sp
+        val pointTextSize = (gridWidthDp.value / 68f).coerceIn(5f, 7f).sp
         val bonusTextSize = (gridWidthDp.value / 50f).coerceIn(6f, 8.5f).sp
 
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .clip(innerClipShape)
+                .clip(viewportClipShape)
                 .onGloballyPositioned { coords ->
                     transform.gridBoundsInRoot = coords.boundsInRoot()
                     transform.gridPaddingPx = gridInnerPaddingPx
@@ -407,6 +446,7 @@ fun ScrabbleBoard(
                                 letterFontSize = cellTextSize,
                                 pointFontSize = pointTextSize,
                                 bonusFontSize = bonusTextSize,
+                                pointAlphaProvider = pointAlphaProvider,
                                 modifier = Modifier
                                     .weight(1f)
                                     .fillMaxSize()
@@ -452,20 +492,20 @@ private fun BoardCell(
     isLastTurn: Boolean,
     isHoveredDropTarget: Boolean,
     highlightEmpty: Boolean,
-    letterFontSize: androidx.compose.ui.unit.TextUnit,
-    pointFontSize: androidx.compose.ui.unit.TextUnit,
-    bonusFontSize: androidx.compose.ui.unit.TextUnit,
+    letterFontSize: TextUnit,
+    pointFontSize: TextUnit,
+    bonusFontSize: TextUnit,
+    pointAlphaProvider: () -> Float,
     modifier: Modifier = Modifier
 ) {
     val activeTile = draft ?: committed
     val isDraft = draft != null
 
-    // Slightly rounder corners on placed tiles than empty board squares
     val emptyShape = RoundedCornerShape(2.5.dp)
     val tileShape = RoundedCornerShape(5.dp)
     val shape = if (activeTile != null) tileShape else emptyShape
 
-    // Strictly bounded spring pop on placement (DampingRatioNoBouncy keeps tiles inside cell bounds)
+    // Strictly bounded no-bounce spring so tiles never extend past their cell bounds
     var placedAnimReady by remember(activeTile?.tile?.id) { mutableStateOf(activeTile == null) }
     LaunchedEffect(activeTile?.tile?.id) {
         if (activeTile != null) placedAnimReady = true
@@ -495,7 +535,7 @@ private fun BoardCell(
         }
     }
 
-    // No dark border on placed tiles — accent border only on last-played word's tiles (or active drop highlight)
+    // No border on placed tiles except the thin accent border on the last-played word
     val borderColor: Color = when {
         isHoveredDropTarget -> palette.draftTileBg
         isLastTurn && committed != null -> palette.lastTurnAccent
@@ -512,7 +552,7 @@ private fun BoardCell(
 
     val tileElevation = when {
         isDraft -> 3.dp
-        committed != null -> 2.dp
+        committed != null -> 2.5.dp
         else -> 0.dp
     }
 
@@ -544,24 +584,38 @@ private fun BoardCell(
         if (activeTile != null) {
             val contentColor = if (isDraft) palette.draftTileFg else palette.placedTileFg
             val isBlank = activeTile.tile.isBlank
-            // Subtle nudge up and left for cleaner word scanning and breathing room for point value
+            // Dead-center letter with no offset, no extra font padding, and trimmed line height
             Text(
                 text = activeTile.effectiveLetter?.toString() ?: "?",
-                color = contentColor,
-                fontSize = letterFontSize,
-                fontWeight = FontWeight.Bold,
-                fontStyle = if (isBlank) FontStyle.Italic else FontStyle.Normal,
-                modifier = Modifier.padding(end = 2.dp, bottom = 1.5.dp)
+                style = TextStyle(
+                    color = contentColor,
+                    fontSize = letterFontSize,
+                    lineHeight = letterFontSize,
+                    fontWeight = FontWeight.Bold,
+                    fontStyle = if (isBlank) FontStyle.Italic else FontStyle.Normal,
+                    textAlign = TextAlign.Center,
+                    platformStyle = TightPlatformStyle,
+                    lineHeightStyle = CenteredLineHeightStyle
+                )
             )
             if (!isBlank) {
+                // Hidden when zoomed out; fades in smoothly as the board zooms in
                 Text(
                     text = activeTile.tile.points.toString(),
-                    color = contentColor.copy(alpha = 0.48f),
-                    fontSize = pointFontSize,
-                    fontWeight = FontWeight.Normal,
+                    style = TextStyle(
+                        color = contentColor,
+                        fontSize = pointFontSize,
+                        lineHeight = pointFontSize,
+                        fontWeight = FontWeight.Medium,
+                        platformStyle = TightPlatformStyle,
+                        lineHeightStyle = CenteredLineHeightStyle
+                    ),
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(end = 1.5.dp, bottom = 0.5.dp)
+                        .padding(end = 1.5.dp, bottom = 1.dp)
+                        .graphicsLayer {
+                            alpha = pointAlphaProvider()
+                        }
                 )
             }
         } else {
@@ -576,9 +630,15 @@ private fun BoardCell(
             if (label.isNotEmpty()) {
                 Text(
                     text = label,
-                    color = labelColor,
-                    fontSize = bonusFontSize,
-                    fontWeight = FontWeight.SemiBold
+                    style = TextStyle(
+                        color = labelColor,
+                        fontSize = bonusFontSize,
+                        lineHeight = bonusFontSize,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center,
+                        platformStyle = TightPlatformStyle,
+                        lineHeightStyle = CenteredLineHeightStyle
+                    )
                 )
             }
         }
