@@ -29,14 +29,18 @@ jobs:
           yes | sdkmanager --licenses > /dev/null || true
           sdkmanager "platforms;android-37.1" "build-tools;36.0.0"
 
-      - name: Ensure ENABLE dictionary is bundled
+      - name: Ensure CSW24 & NWL2023 dictionaries are bundled
         run: |
           mkdir -p app/src/main/assets
-          if [ ! -f app/src/main/assets/enable1.txt ]; then
-            curl -fsSL https://raw.githubusercontent.com/dolph/dictionary/master/enable1.txt \
-              -o app/src/main/assets/enable1.txt
+          if [ ! -f app/src/main/assets/csw24.txt ]; then
+            curl -fsSL https://raw.githubusercontent.com/kamilmielnik/scrabble-dictionaries/master/english/csw24.txt \
+              -o app/src/main/assets/csw24.txt
           fi
-          wc -l app/src/main/assets/enable1.txt
+          if [ ! -f app/src/main/assets/nwl2023.txt ]; then
+            curl -fsSL https://raw.githubusercontent.com/kamilmielnik/scrabble-dictionaries/master/english/nwl2023.txt \
+              -o app/src/main/assets/nwl2023.txt
+          fi
+          wc -l app/src/main/assets/csw24.txt app/src/main/assets/nwl2023.txt
 
       - name: Set up Gradle 9.9.4
         uses: gradle/actions/setup-gradle@v6
