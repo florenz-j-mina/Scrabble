@@ -1,22 +1,30 @@
 package com.example.scrabble.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalIconButton
@@ -27,9 +35,23 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.scrabble.game.MoveResult
@@ -37,46 +59,83 @@ import com.example.scrabble.game.Tile
 
 @Composable
 fun TurnFeedbackBanner(
-    movePreview: MoveResult?,
-    hasDraft: Boolean,
-    hasSelectedTile: Boolean,
-    isFirstMove: Boolean
+    activePreview: MoveResult?,
+    errorBannerMessage: String?
 ) {
     val scheme = MaterialTheme.colorScheme
-    val (text, containerColor, contentColor) = when {
-        movePreview is MoveResult.Valid -> {
-            val words = movePreview.words.joinToString(" · ") { "${it.word} (${it.score})" }
-            val bingo = if (movePreview.isBingo) " +50 Bingo!" else ""
-            Triple("$words$bingo", scheme.secondaryContainer, scheme.onSecondaryContainer)
-        }
-        movePreview is MoveResult.Invalid -> {
-            Triple(movePreview.reason, scheme.errorContainer, scheme.onErrorContainer)
-        }
-        hasDraft -> {
-            Triple("Checking placement…", scheme.surfaceContainerHigh, scheme.onSurfaceVariant)
-        }
-        hasSelectedTile -> {
-            Triple("Tap an empty square on the board", scheme.primaryContainer, scheme.onPrimaryContainer)
-        }
-        isFirstMove -> {
-            Triple("Tap a tile, then start on the center ★", scheme.surfaceContainer, scheme.onSurfaceVariant)
-        }
-        else -> {
-            Triple("Tap a tile to place it on the board", scheme.surfaceContainer, scheme.onSurfaceVariant)
-        }
-    }
+    val motion = MaterialTheme.motionScheme
 
-    Surface(
-        color = containerColor,
-        contentColor = contentColor,
-        shape = MaterialTheme.shapes.medium,
-        modifier = Modifier.fillMaxWidth()
+    val valid = activePreview as? MoveResult.Valid
+    val errorText = errorBannerMessage ?: (activePreview as? MoveResult.Invalid)?.reason
+
+    // Fixed minimum height keeps the board steady with zero layout jumps
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(38.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelLarge,
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp)
-        )
+        when {
+            valid != null -> {
+                Surface(
+                    color = scheme.secondaryContainer,
+                    contentColor = scheme.onSecondaryContainer,
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val wordsLabel = valid.words.joinToString(" · ") { it.word }
+                        val bingoLabel = if (valid.isBingo) " · BINGO" else ""
+                        Text(
+                            text = "$wordsLabel$bingoLabel",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        AnimatedContent(
+                            targetState = valid.totalScore,
+                            transitionSpec = {
+                                (slideInVertically(motion.fastSpatialSpec()) { it / 2 } + fadeIn()) togetherWith
+                                    (slideOutVertically(motion.fastSpatialSpec()) { -it / 2 } + fadeOut())
+                            },
+                            label = "liveScorePill"
+                        ) { score ->
+                            Text(
+                                text = "+$score",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = scheme.primary
+                            )
+                        }
+                    }
+                }
+            }
+            !errorText.isNullOrBlank() -> {
+                Surface(
+                    color = scheme.errorContainer,
+                    contentColor = scheme.onErrorContainer,
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = errorText,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -85,44 +144,146 @@ fun TileRack(
     rack: List<Tile>,
     placedIds: Set<Int>,
     selectedTileId: Int?,
+    dragController: DragController,
     onTileClick: (Tile) -> Unit,
+    onStartRackDrag: (Tile, Int, Offset) -> Unit,
+    onDragMove: (Offset) -> Unit,
+    onDragEnd: () -> Unit,
     onShuffle: () -> Unit,
     onRecall: () -> Unit
 ) {
+    val activeDragId = dragController.activeTile?.id
+    val isRackReorder = dragController.origin is DragOrigin.FromRack && dragController.isOverRack
+    val hoveredSlot = dragController.hoveredRackSlot
+    val slotCount = rack.size.coerceAtLeast(1)
+    dragController.rackSlotCount = slotCount
+
+    val visualIndexByTileId = remember(rack, activeDragId, isRackReorder, hoveredSlot) {
+        val map = HashMap<Int, Int>(rack.size)
+        if (isRackReorder && activeDragId != null && hoveredSlot != null) {
+            val others = rack.filterNot { it.id == activeDragId }
+            val safeTarget = hoveredSlot.coerceIn(0, others.size)
+            val reordered = others.toMutableList().apply {
+                rack.find { it.id == activeDragId }?.let { add(safeTarget, it) }
+            }
+            reordered.forEachIndexed { idx, tile -> map[tile.id] = idx }
+        } else {
+            rack.forEachIndexed { idx, tile -> map[tile.id] = idx }
+        }
+        map
+    }
+
+    val latestOnTileClick by rememberUpdatedState(onTileClick)
+    val latestOnStartRackDrag by rememberUpdatedState(onStartRackDrag)
+    val latestOnDragMove by rememberUpdatedState(onDragMove)
+    val latestOnDragEnd by rememberUpdatedState(onDragEnd)
+
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         shape = MaterialTheme.shapes.large,
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { coords ->
+                dragController.rackBoundsInRoot = coords.boundsInRoot()
+            }
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            rack.forEach { tile ->
-                val isPlaced = tile.id in placedIds
-                val isSelected = tile.id == selectedTileId
-                RackTileChip(
-                    tile = tile,
-                    isPlaced = isPlaced,
-                    isSelected = isSelected,
-                    onClick = { onTileClick(tile) },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                FilledTonalIconButton(
-                    onClick = if (placedIds.isNotEmpty()) onRecall else onShuffle,
-                    modifier = Modifier.size(38.dp)
-                ) {
-                    Icon(
-                        imageVector = if (placedIds.isNotEmpty()) ScrabbleIcons.Recall else ScrabbleIcons.Shuffle,
-                        contentDescription = if (placedIds.isNotEmpty()) "Recall tiles" else "Shuffle rack",
-                        modifier = Modifier.size(18.dp)
-                    )
+            BoxWithConstraints(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(54.dp)
+                    .onGloballyPositioned { coords ->
+                        dragController.rackTileAreaBoundsInRoot = coords.boundsInRoot()
+                    }
+            ) {
+                val gap = 6.dp
+                val totalGap = gap * (slotCount - 1).coerceAtLeast(0)
+                val slotWidth = (maxWidth - totalGap) / slotCount
+
+                rack.forEachIndexed { originalIndex, tile ->
+                    key(tile.id) {
+                        val visualSlot = visualIndexByTileId[tile.id] ?: originalIndex
+                        val targetX = (slotWidth + gap) * visualSlot
+                        val animatedX by animateDpAsState(
+                            targetValue = targetX,
+                            animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+                            label = "rackTileX"
+                        )
+                        val isPlaced = tile.id in placedIds
+                        val isBeingDragged = tile.id == activeDragId
+                        val isSelected = tile.id == selectedTileId
+                        var tileOriginInRoot by remember { mutableStateOf(Offset.Zero) }
+
+                        RackTileChip(
+                            tile = tile,
+                            isPlaced = isPlaced,
+                            isBeingDragged = isBeingDragged,
+                            isSelected = isSelected,
+                            modifier = Modifier
+                                .width(slotWidth)
+                                .height(50.dp)
+                                .align(Alignment.CenterStart)
+                                .offset(x = animatedX)
+                                .onGloballyPositioned { coords ->
+                                    tileOriginInRoot = coords.positionInRoot()
+                                }
+                                .pointerInput(tile.id, isPlaced, originalIndex) {
+                                    if (isPlaced) return@pointerInput
+                                    val touchSlop = viewConfiguration.touchSlop
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        var dragging = false
+                                        var totalMove = 0f
+
+                                        do {
+                                            val event = awaitPointerEvent()
+                                            val change = event.changes.firstOrNull { it.id == down.id }
+                                                ?: event.changes.firstOrNull()
+                                                ?: break
+                                            val delta = change.positionChange()
+                                            totalMove += delta.getDistance()
+
+                                            if (!dragging && totalMove > touchSlop) {
+                                                dragging = true
+                                                latestOnStartRackDrag(
+                                                    tile,
+                                                    originalIndex,
+                                                    tileOriginInRoot + change.position
+                                                )
+                                            }
+                                            if (dragging) {
+                                                change.consume()
+                                                latestOnDragMove(tileOriginInRoot + change.position)
+                                            }
+                                        } while (event.changes.any { it.pressed })
+
+                                        if (dragging) {
+                                            latestOnDragEnd()
+                                        } else if (totalMove <= touchSlop) {
+                                            latestOnTileClick(tile)
+                                        }
+                                    }
+                                }
+                        )
+                    }
                 }
+            }
+
+            FilledTonalIconButton(
+                onClick = if (placedIds.isNotEmpty()) onRecall else onShuffle,
+                modifier = Modifier.size(40.dp)
+            ) {
+                Icon(
+                    imageVector = if (placedIds.isNotEmpty()) ScrabbleIcons.Recall else ScrabbleIcons.Shuffle,
+                    contentDescription = if (placedIds.isNotEmpty()) "Recall tiles" else "Shuffle rack",
+                    modifier = Modifier.size(18.dp)
+                )
             }
         }
     }
@@ -132,32 +293,40 @@ fun TileRack(
 private fun RackTileChip(
     tile: Tile,
     isPlaced: Boolean,
+    isBeingDragged: Boolean,
     isSelected: Boolean,
-    onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
+    val darkTheme = isSystemInDarkTheme()
     val motion = MaterialTheme.motionScheme
 
+    val restingBg = if (darkTheme) {
+        lerp(Color(0xFFECE4D5), scheme.primaryContainer, 0.08f)
+    } else {
+        lerp(Color(0xFFFFFCF5), scheme.primaryContainer, 0.06f)
+    }
+    val restingFg = Color(0xFF1A1714)
+
     val lift by animateDpAsState(
-        targetValue = if (isSelected) (-7).dp else 0.dp,
+        targetValue = if (isSelected && !isPlaced && !isBeingDragged) (-7).dp else 0.dp,
         animationSpec = motion.fastSpatialSpec(),
         label = "tileLift"
     )
     val bgColor by animateColorAsState(
         targetValue = when {
-            isPlaced -> scheme.surfaceContainerLowest.copy(alpha = 0.45f)
+            isPlaced || isBeingDragged -> scheme.surfaceContainerLowest.copy(alpha = 0.25f)
             isSelected -> scheme.primary
-            else -> scheme.surfaceBright
+            else -> restingBg
         },
         animationSpec = motion.fastEffectsSpec(),
         label = "tileBg"
     )
     val fgColor by animateColorAsState(
         targetValue = when {
-            isPlaced -> scheme.onSurfaceVariant.copy(alpha = 0.35f)
+            isPlaced || isBeingDragged -> Color.Transparent
             isSelected -> scheme.onPrimary
-            else -> scheme.onSurface
+            else -> restingFg
         },
         animationSpec = motion.fastEffectsSpec(),
         label = "tileFg"
@@ -170,33 +339,69 @@ private fun RackTileChip(
         border = BorderStroke(
             width = if (isSelected) 2.dp else 1.dp,
             color = when {
+                isPlaced || isBeingDragged -> scheme.outlineVariant.copy(alpha = 0.35f)
                 isSelected -> scheme.onPrimary.copy(alpha = 0.35f)
-                isPlaced -> scheme.outlineVariant.copy(alpha = 0.3f)
-                else -> scheme.outlineVariant
+                else -> Color(0xFF5D564B).copy(alpha = if (darkTheme) 0.50f else 0.38f)
             }
         ),
-        shadowElevation = if (isSelected) 6.dp else if (isPlaced) 0.dp else 2.dp,
-        modifier = modifier
-            .offset(y = lift)
-            .aspectRatio(0.86f)
-            .clickable(enabled = !isPlaced, onClick = onClick)
+        shadowElevation = if (isSelected) 6.dp else if (isPlaced || isBeingDragged) 0.dp else 2.dp,
+        modifier = modifier.offset(y = lift)
+    ) {
+        if (!isPlaced && !isBeingDragged) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                Text(
+                    text = tile.letter?.toString() ?: "★",
+                    fontSize = 20.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    modifier = Modifier.align(Alignment.Center)
+                )
+                if (!tile.isBlank) {
+                    Text(
+                        text = tile.points.toString(),
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = fgColor.copy(alpha = 0.72f),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 3.dp, bottom = 2.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun FloatingDraggedTile(
+    tile: Tile,
+    displayLetterOverride: Char?,
+    modifier: Modifier = Modifier
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        color = scheme.primary,
+        contentColor = scheme.onPrimary,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.5.dp, scheme.onPrimary.copy(alpha = 0.45f)),
+        shadowElevation = 14.dp,
+        modifier = modifier.size(52.dp)
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Text(
-                text = tile.letter?.toString() ?: "★",
-                fontSize = 20.sp,
-                fontWeight = FontWeight.Bold,
+                text = (tile.letter ?: displayLetterOverride ?: '★').toString(),
+                fontSize = 24.sp,
+                fontWeight = FontWeight.ExtraBold,
                 modifier = Modifier.align(Alignment.Center)
             )
-            if (!tile.isBlank && !isPlaced) {
+            if (!tile.isBlank) {
                 Text(
                     text = tile.points.toString(),
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = fgColor.copy(alpha = 0.78f),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = scheme.onPrimary.copy(alpha = 0.8f),
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
-                        .padding(end = 3.dp, bottom = 2.dp)
+                        .padding(end = 4.dp, bottom = 2.dp)
                 )
             }
         }
@@ -205,7 +410,7 @@ private fun RackTileChip(
 
 @Composable
 fun TurnActionBar(
-    movePreview: MoveResult?,
+    activePreview: MoveResult?,
     canSwap: Boolean,
     hasDraft: Boolean,
     onPass: () -> Unit,
@@ -213,26 +418,19 @@ fun TurnActionBar(
     onRecall: () -> Unit,
     onPlay: () -> Unit
 ) {
-    val validScore = (movePreview as? MoveResult.Valid)?.totalScore
+    val validScore = (activePreview as? MoveResult.Valid)?.totalScore
+    val motion = MaterialTheme.motionScheme
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (hasDraft) {
-            OutlinedButton(
-                onClick = onRecall,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
-            ) {
-                Text("Clear")
-            }
-        } else {
-            OutlinedButton(
-                onClick = onPass,
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
-            ) {
-                Text("Pass")
-            }
+        OutlinedButton(
+            onClick = if (hasDraft) onRecall else onPass,
+            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
+        ) {
+            Text(if (hasDraft) "Clear" else "Pass")
         }
 
         OutlinedButton(
@@ -257,10 +455,19 @@ fun TurnActionBar(
                 .weight(1f)
                 .height(48.dp)
         ) {
-            Text(
-                text = if (validScore != null) "Play  +$validScore" else "Play",
-                fontWeight = FontWeight.SemiBold
-            )
+            AnimatedContent(
+                targetState = validScore,
+                transitionSpec = {
+                    (slideInVertically(motion.fastSpatialSpec()) { it / 2 } + fadeIn()) togetherWith
+                        (slideOutVertically(motion.fastSpatialSpec()) { -it / 2 } + fadeOut())
+                },
+                label = "playButtonScore"
+            ) { score ->
+                Text(
+                    text = if (score != null) "Play  +$score" else "Play",
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
         }
     }
 }

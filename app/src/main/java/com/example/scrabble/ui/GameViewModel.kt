@@ -1,9 +1,15 @@
 package com.example.scrabble.ui
 
 import android.app.Application
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.scrabble.data.AppSettings
 import com.example.scrabble.data.AssetDictionaryLoader
+import com.example.scrabble.data.GameStorage
+import com.example.scrabble.data.SavedGameData
+import com.example.scrabble.data.SettingsStore
+import com.example.scrabble.data.WordListOption
 import com.example.scrabble.game.Dictionary
 import com.example.scrabble.game.GameState
 import com.example.scrabble.game.MoveResult
@@ -21,6 +27,7 @@ import kotlinx.coroutines.launch
 data class ScrabbleUiState(
     val isLoadingDictionary: Boolean = true,
     val dictionaryError: String? = null,
+    val settings: AppSettings = AppSettings(),
     val wordCount: Int = 0,
     val game: GameState = ScrabbleEngine.newGame().copy(phase = TurnPhase.SETUP),
     val draftPlacements: List<PlacedTile> = emptyList(),
@@ -28,10 +35,12 @@ data class ScrabbleUiState(
     val pendingBlankPosition: Position? = null,
     val pendingBlankTile: Tile? = null,
     val movePreview: MoveResult? = null,
+    val hoverPreview: MoveResult? = null,
+    val showSettingsMenu: Boolean = false,
     val showSwapSheet: Boolean = false,
     val swapSelectionIds: Set<Int> = emptySet(),
     val showNewGameConfirm: Boolean = false,
-    val snackMessage: String? = null
+    val errorBannerMessage: String? = null
 )
 
 class GameViewModel(application: Application) : AndroidViewModel(application) {
@@ -41,31 +50,121 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     val uiState: StateFlow<ScrabbleUiState> = _uiState.asStateFlow()
 
     init {
-        loadDictionary()
+        initialize()
     }
 
-    fun loadDictionary() {
+    fun initialize() {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingDictionary = true, dictionaryError = null) }
+            val app = getApplication<Application>()
+            val settings = SettingsStore.load(app)
+            val savedGame = GameStorage.load(app)
+
             runCatching {
-                AssetDictionaryLoader.load(getApplication())
+                AssetDictionaryLoader.load(app, settings.wordList)
             }.onSuccess { loaded ->
                 dictionary = loaded
+                val restoredGame = savedGame?.game?.takeIf { it.phase != TurnPhase.SETUP }
+                val restoredDraft = if (restoredGame != null) savedGame.draftPlacements else emptyList()
+                val restoredPreview = if (restoredGame != null && restoredDraft.isNotEmpty()) {
+                    ScrabbleEngine.previewMove(restoredGame, restoredDraft, loaded)
+                } else {
+                    null
+                }
                 _uiState.update {
                     it.copy(
                         isLoadingDictionary = false,
-                        wordCount = loaded.wordCount
+                        settings = settings,
+                        wordCount = loaded.wordCount,
+                        game = restoredGame ?: it.game,
+                        draftPlacements = restoredDraft,
+                        movePreview = restoredPreview
                     )
                 }
             }.onFailure { err ->
                 _uiState.update {
                     it.copy(
                         isLoadingDictionary = false,
-                        dictionaryError = err.message ?: "Could not load enable1.txt from assets"
+                        settings = settings,
+                        dictionaryError = err.message ?: "Could not load dictionary"
                     )
                 }
             }
         }
+    }
+
+    fun selectWordList(option: WordListOption) {
+        if (option == WordListOption.CUSTOM && !AssetDictionaryLoader.hasCustomFile(getApplication())) {
+            return
+        }
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            val updatedSettings = _uiState.value.settings.copy(wordList = option)
+            runCatching {
+                AssetDictionaryLoader.load(app, option)
+            }.onSuccess { loaded ->
+                dictionary = loaded
+                SettingsStore.save(app, updatedSettings)
+                _uiState.update { current ->
+                    val newPreview = computePreview(current.game, current.draftPlacements)
+                    current.copy(
+                        settings = updatedSettings,
+                        wordCount = loaded.wordCount,
+                        movePreview = newPreview
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update { it.copy(errorBannerMessage = err.message ?: "Failed to load word list") }
+            }
+        }
+    }
+
+    fun importCustomWordList(uri: Uri) {
+        viewModelScope.launch {
+            val app = getApplication<Application>()
+            runCatching {
+                AssetDictionaryLoader.importCustomFile(app, uri)
+            }.onSuccess { (loaded, displayName) ->
+                dictionary = loaded
+                val updatedSettings = _uiState.value.settings.copy(
+                    wordList = WordListOption.CUSTOM,
+                    customWordListName = displayName
+                )
+                SettingsStore.save(app, updatedSettings)
+                _uiState.update { current ->
+                    current.copy(
+                        settings = updatedSettings,
+                        wordCount = loaded.wordCount,
+                        movePreview = computePreview(current.game, current.draftPlacements),
+                        errorBannerMessage = null
+                    )
+                }
+            }.onFailure { err ->
+                _uiState.update {
+                    it.copy(errorBannerMessage = err.message ?: "Invalid word list file")
+                }
+            }
+        }
+    }
+
+    fun setHapticsEnabled(enabled: Boolean) {
+        val updated = _uiState.value.settings.copy(hapticsEnabled = enabled)
+        _uiState.update { it.copy(settings = updated) }
+        viewModelScope.launch { SettingsStore.save(getApplication(), updated) }
+    }
+
+    fun setDynamicColor(enabled: Boolean) {
+        val updated = _uiState.value.settings.copy(dynamicColor = enabled)
+        _uiState.update { it.copy(settings = updated) }
+        viewModelScope.launch { SettingsStore.save(getApplication(), updated) }
+    }
+
+    fun openSettingsMenu() {
+        _uiState.update { it.copy(showSettingsMenu = true) }
+    }
+
+    fun closeSettingsMenu() {
+        _uiState.update { it.copy(showSettingsMenu = false) }
     }
 
     fun startNewGame(player1Name: String, player2Name: String) {
@@ -82,11 +181,15 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 pendingBlankPosition = null,
                 pendingBlankTile = null,
                 movePreview = null,
+                hoverPreview = null,
+                showSettingsMenu = false,
                 showSwapSheet = false,
                 swapSelectionIds = emptySet(),
-                showNewGameConfirm = false
+                showNewGameConfirm = false,
+                errorBannerMessage = null
             )
         }
+        persistGame()
     }
 
     fun revealTurn() {
@@ -95,9 +198,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 game = it.game.copy(phase = TurnPhase.PLAYING),
                 draftPlacements = emptyList(),
                 selectedRackTileId = null,
-                movePreview = null
+                movePreview = null,
+                hoverPreview = null,
+                errorBannerMessage = null
             )
         }
+        persistGame()
     }
 
     fun onRackTileClick(tile: Tile) {
@@ -105,7 +211,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             val placedIds = current.draftPlacements.map { it.tile.id }.toSet()
             if (tile.id in placedIds) return@update current
             val nextSelected = if (current.selectedRackTileId == tile.id) null else tile.id
-            current.copy(selectedRackTileId = nextSelected)
+            current.copy(selectedRackTileId = nextSelected, errorBannerMessage = null)
         }
     }
 
@@ -120,7 +226,6 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         if (existingDraft != null) {
-            // Recall the tapped draft tile; if a different rack tile is selected, replace it directly.
             val withoutExisting = state.draftPlacements.filterNot { it.position == position }
             if (selectedTile != null && selectedTile.id != existingDraft.tile.id) {
                 if (selectedTile.isBlank) {
@@ -130,27 +235,33 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                             pendingBlankPosition = position,
                             pendingBlankTile = selectedTile,
                             selectedRackTileId = null,
-                            movePreview = computePreview(it.game, withoutExisting)
+                            movePreview = computePreview(it.game, withoutExisting),
+                            errorBannerMessage = null
                         )
                     }
+                    persistGame()
                 } else {
                     val updatedDraft = withoutExisting + PlacedTile(position, selectedTile)
                     _uiState.update {
                         it.copy(
                             draftPlacements = updatedDraft,
                             selectedRackTileId = null,
-                            movePreview = computePreview(it.game, updatedDraft)
+                            movePreview = computePreview(it.game, updatedDraft),
+                            errorBannerMessage = null
                         )
                     }
+                    persistGame()
                 }
             } else {
                 _uiState.update {
                     it.copy(
                         draftPlacements = withoutExisting,
                         selectedRackTileId = existingDraft.tile.id,
-                        movePreview = computePreview(it.game, withoutExisting)
+                        movePreview = computePreview(it.game, withoutExisting),
+                        errorBannerMessage = null
                     )
                 }
+                persistGame()
             }
             return
         }
@@ -163,7 +274,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     pendingBlankPosition = position,
                     pendingBlankTile = selectedTile,
-                    selectedRackTileId = null
+                    selectedRackTileId = null,
+                    errorBannerMessage = null
                 )
             }
         } else {
@@ -172,10 +284,190 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     draftPlacements = updatedDraft,
                     selectedRackTileId = null,
-                    movePreview = computePreview(it.game, updatedDraft)
+                    movePreview = computePreview(it.game, updatedDraft),
+                    errorBannerMessage = null
                 )
             }
+            persistGame()
         }
+    }
+
+    fun updateHoverPreview(tile: Tile?, origin: DragOrigin?, hoveredCell: Position?) {
+        val state = _uiState.value
+        val dict = dictionary
+        if (tile == null || origin == null || hoveredCell == null || dict == null) {
+            if (state.hoverPreview != null) {
+                _uiState.update { it.copy(hoverPreview = null) }
+            }
+            return
+        }
+        if (hoveredCell in state.game.board) {
+            if (state.hoverPreview != null) {
+                _uiState.update { it.copy(hoverPreview = null) }
+            }
+            return
+        }
+
+        // If dragging an unassigned blank from rack, skip speculative letter score until drop.
+        val assigned = when (origin) {
+            is DragOrigin.FromBoard -> origin.assignedLetter
+            is DragOrigin.FromRack -> null
+        }
+        if (tile.isBlank && assigned == null) {
+            if (state.hoverPreview != null) {
+                _uiState.update { it.copy(hoverPreview = null) }
+            }
+            return
+        }
+
+        val existingAtTarget = state.draftPlacements.find { it.position == hoveredCell }
+        val transientDraft = when (origin) {
+            is DragOrigin.FromRack -> {
+                val base = if (existingAtTarget != null) {
+                    state.draftPlacements.filterNot { it.position == hoveredCell }
+                } else {
+                    state.draftPlacements
+                }
+                base + PlacedTile(hoveredCell, tile, assigned)
+            }
+            is DragOrigin.FromBoard -> {
+                if (hoveredCell == origin.position) {
+                    state.draftPlacements
+                } else {
+                    state.draftPlacements.mapNotNull { placed ->
+                        when (placed.position) {
+                            origin.position -> PlacedTile(hoveredCell, tile, origin.assignedLetter)
+                            hoveredCell -> PlacedTile(origin.position, placed.tile, placed.assignedLetter)
+                            else -> placed
+                        }
+                    }
+                }
+            }
+        }
+
+        val preview = ScrabbleEngine.previewMove(state.game, transientDraft, dict)
+        _uiState.update { it.copy(hoverPreview = preview) }
+    }
+
+    fun handleDrop(
+        tile: Tile,
+        origin: DragOrigin,
+        hoveredBoardCell: Position?,
+        isOverRack: Boolean,
+        hoveredRackSlot: Int?
+    ): Boolean {
+        val state = _uiState.value
+        _uiState.update { it.copy(hoverPreview = null, errorBannerMessage = null) }
+
+        if (state.game.phase != TurnPhase.PLAYING) return false
+
+        // 1. Dropped over rack: reorder or recall from board
+        if (isOverRack) {
+            return when (origin) {
+                is DragOrigin.FromRack -> {
+                    val targetSlot = hoveredRackSlot ?: return false
+                    reorderRack(tile.id, targetSlot)
+                    true
+                }
+                is DragOrigin.FromBoard -> {
+                    val updatedDraft = state.draftPlacements.filterNot { it.position == origin.position }
+                    val updatedGame = if (hoveredRackSlot != null) {
+                        reorderRackInGame(state.game, tile.id, hoveredRackSlot)
+                    } else {
+                        state.game
+                    }
+                    _uiState.update {
+                        it.copy(
+                            game = updatedGame,
+                            draftPlacements = updatedDraft,
+                            selectedRackTileId = null,
+                            movePreview = computePreview(updatedGame, updatedDraft)
+                        )
+                    }
+                    persistGame()
+                    true
+                }
+            }
+        }
+
+        // 2. Dropped on a board cell
+        val targetCell = hoveredBoardCell ?: return false
+        if (targetCell in state.game.board) return false
+
+        return when (origin) {
+            is DragOrigin.FromRack -> {
+                val baseDraft = state.draftPlacements.filterNot { it.position == targetCell }
+                if (tile.isBlank) {
+                    _uiState.update {
+                        it.copy(
+                            draftPlacements = baseDraft,
+                            pendingBlankPosition = targetCell,
+                            pendingBlankTile = tile,
+                            selectedRackTileId = null,
+                            movePreview = computePreview(it.game, baseDraft)
+                        )
+                    }
+                    persistGame()
+                    true
+                } else {
+                    val updatedDraft = baseDraft + PlacedTile(targetCell, tile)
+                    _uiState.update {
+                        it.copy(
+                            draftPlacements = updatedDraft,
+                            selectedRackTileId = null,
+                            movePreview = computePreview(it.game, updatedDraft)
+                        )
+                    }
+                    persistGame()
+                    true
+                }
+            }
+            is DragOrigin.FromBoard -> {
+                if (targetCell == origin.position) return false
+                val targetExisting = state.draftPlacements.find { it.position == targetCell }
+                val updatedDraft = state.draftPlacements.mapNotNull { placed ->
+                    when (placed.position) {
+                        origin.position -> PlacedTile(targetCell, tile, origin.assignedLetter)
+                        targetCell -> targetExisting?.let {
+                            PlacedTile(origin.position, it.tile, it.assignedLetter)
+                        }
+                        else -> placed
+                    }
+                }
+                _uiState.update {
+                    it.copy(
+                        draftPlacements = updatedDraft,
+                        selectedRackTileId = null,
+                        movePreview = computePreview(it.game, updatedDraft)
+                    )
+                }
+                persistGame()
+                true
+            }
+        }
+    }
+
+    fun reorderRack(tileId: Int, targetIndex: Int) {
+        _uiState.update { current ->
+            val updatedGame = reorderRackInGame(current.game, tileId, targetIndex)
+            current.copy(game = updatedGame)
+        }
+        persistGame()
+    }
+
+    private fun reorderRackInGame(game: GameState, tileId: Int, targetIndex: Int): GameState {
+        val active = game.activePlayer
+        val mutableRack = active.rack.toMutableList()
+        val fromIndex = mutableRack.indexOfFirst { it.id == tileId }
+        if (fromIndex == -1) return game
+        val safeTarget = targetIndex.coerceIn(0, mutableRack.lastIndex)
+        if (fromIndex == safeTarget) return game
+        val item = mutableRack.removeAt(fromIndex)
+        mutableRack.add(safeTarget, item)
+        val players = game.players.toMutableList().apply {
+            set(game.activePlayerIndex, active.copy(rack = mutableRack))
+        }
+        return game.copy(players = players)
     }
 
     fun assignBlankLetter(letter: Char) {
@@ -191,6 +483,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 movePreview = computePreview(it.game, updatedDraft)
             )
         }
+        persistGame()
     }
 
     fun dismissBlankPicker() {
@@ -202,9 +495,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             it.copy(
                 draftPlacements = emptyList(),
                 selectedRackTileId = null,
-                movePreview = null
+                movePreview = null,
+                hoverPreview = null,
+                errorBannerMessage = null
             )
         }
+        persistGame()
     }
 
     fun shuffleRack() {
@@ -215,23 +511,30 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             val players = game.players.toMutableList().apply { set(game.activePlayerIndex, shuffled) }
             current.copy(game = game.copy(players = players))
         }
+        persistGame()
     }
 
-    fun playDraftMove() {
-        val dict = dictionary ?: return
+    fun playDraftMove(): Boolean {
+        val dict = dictionary ?: return false
         val state = _uiState.value
         val (nextGame, result) = ScrabbleEngine.playMove(state.game, state.draftPlacements, dict)
-        if (result is MoveResult.Valid) {
+        return if (result is MoveResult.Valid) {
             _uiState.update {
                 it.copy(
                     game = nextGame,
                     draftPlacements = emptyList(),
                     selectedRackTileId = null,
-                    movePreview = null
+                    movePreview = null,
+                    hoverPreview = null,
+                    errorBannerMessage = null
                 )
             }
-        } else if (result is MoveResult.Invalid) {
-            _uiState.update { it.copy(movePreview = result, snackMessage = result.reason) }
+            persistGame()
+            true
+        } else {
+            val reason = (result as? MoveResult.Invalid)?.reason
+            _uiState.update { it.copy(movePreview = result, errorBannerMessage = reason) }
+            false
         }
     }
 
@@ -242,16 +545,19 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 draftPlacements = emptyList(),
                 selectedRackTileId = null,
                 movePreview = null,
+                hoverPreview = null,
                 showSwapSheet = false,
-                swapSelectionIds = emptySet()
+                swapSelectionIds = emptySet(),
+                errorBannerMessage = null
             )
         }
+        persistGame()
     }
 
     fun openSwapSheet() {
         val state = _uiState.value
         if (!state.game.canSwap) {
-            _uiState.update { it.copy(snackMessage = "Need at least 7 tiles in the bag to swap") }
+            _uiState.update { it.copy(errorBannerMessage = "Need at least 7 tiles in the bag to swap") }
             return
         }
         _uiState.update {
@@ -259,10 +565,13 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 draftPlacements = emptyList(),
                 selectedRackTileId = null,
                 movePreview = null,
+                hoverPreview = null,
                 showSwapSheet = true,
-                swapSelectionIds = emptySet()
+                swapSelectionIds = emptySet(),
+                errorBannerMessage = null
             )
         }
+        persistGame()
     }
 
     fun closeSwapSheet() {
@@ -278,28 +587,34 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun confirmSwap() {
+    fun confirmSwap(): Boolean {
         val state = _uiState.value
+        var succeeded = false
         ScrabbleEngine.swapTiles(state.game, state.swapSelectionIds)
             .onSuccess { nextGame ->
+                succeeded = true
                 _uiState.update {
                     it.copy(
                         game = nextGame,
                         draftPlacements = emptyList(),
                         selectedRackTileId = null,
                         movePreview = null,
+                        hoverPreview = null,
                         showSwapSheet = false,
-                        swapSelectionIds = emptySet()
+                        swapSelectionIds = emptySet(),
+                        errorBannerMessage = null
                     )
                 }
+                persistGame()
             }
             .onFailure { err ->
-                _uiState.update { it.copy(snackMessage = err.message ?: "Unable to swap tiles") }
+                _uiState.update { it.copy(errorBannerMessage = err.message ?: "Unable to swap tiles") }
             }
+        return succeeded
     }
 
     fun requestNewGameDialog(show: Boolean) {
-        _uiState.update { it.copy(showNewGameConfirm = show) }
+        _uiState.update { it.copy(showSettingsMenu = false, showNewGameConfirm = show) }
     }
 
     fun returnToSetup() {
@@ -309,13 +624,20 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 draftPlacements = emptyList(),
                 selectedRackTileId = null,
                 movePreview = null,
-                showNewGameConfirm = false
+                hoverPreview = null,
+                showSettingsMenu = false,
+                showNewGameConfirm = false,
+                errorBannerMessage = null
             )
         }
+        viewModelScope.launch { GameStorage.clear(getApplication()) }
     }
 
-    fun clearSnackMessage() {
-        _uiState.update { it.copy(snackMessage = null) }
+    private fun persistGame() {
+        val snapshot = _uiState.value
+        if (snapshot.game.phase == TurnPhase.SETUP) return
+        val data = SavedGameData(game = snapshot.game, draftPlacements = snapshot.draftPlacements)
+        viewModelScope.launch { GameStorage.save(getApplication(), data) }
     }
 
     private fun computePreview(game: GameState, draft: List<PlacedTile>): MoveResult? {

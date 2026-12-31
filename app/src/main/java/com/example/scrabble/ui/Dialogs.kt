@@ -15,33 +15,239 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.scrabble.data.AppSettings
+import com.example.scrabble.data.WordListOption
 import com.example.scrabble.game.Tile
+
+@Composable
+fun SettingsMenuCard(
+    settings: AppSettings,
+    wordCount: Int,
+    canStartNewGame: Boolean,
+    onSelectWordList: (WordListOption) -> Unit,
+    onPickCustomFile: () -> Unit,
+    onToggleHaptics: (Boolean) -> Unit,
+    onToggleDynamicColor: (Boolean) -> Unit,
+    onNewGame: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = MaterialTheme.shapes.extraLarge,
+        tonalElevation = 6.dp,
+        shadowElevation = 18.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Settings",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold
+                )
+                TextButton(onClick = onDismiss) {
+                    Text("Done")
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Word list",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "%,d words".format(wordCount),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                WordListChoiceRow(
+                    label = WordListOption.ENABLE.label,
+                    selected = settings.wordList == WordListOption.ENABLE,
+                    onClick = { onSelectWordList(WordListOption.ENABLE) }
+                )
+                WordListChoiceRow(
+                    label = WordListOption.COMMON.label,
+                    selected = settings.wordList == WordListOption.COMMON,
+                    onClick = { onSelectWordList(WordListOption.COMMON) }
+                )
+                WordListChoiceRow(
+                    label = settings.customWordListName ?: "Custom file…",
+                    selected = settings.wordList == WordListOption.CUSTOM,
+                    onClick = {
+                        if (settings.customWordListName != null && settings.wordList != WordListOption.CUSTOM) {
+                            onSelectWordList(WordListOption.CUSTOM)
+                        } else {
+                            onPickCustomFile()
+                        }
+                    },
+                    trailingActionLabel = if (settings.customWordListName != null) "Change" else null,
+                    onTrailingAction = onPickCustomFile
+                )
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+            SettingsToggleRow(
+                label = "Haptics",
+                checked = settings.hapticsEnabled,
+                onCheckedChange = onToggleHaptics
+            )
+            SettingsToggleRow(
+                label = "Dynamic color",
+                checked = settings.dynamicColor,
+                onCheckedChange = onToggleDynamicColor
+            )
+
+            if (canStartNewGame) {
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+                OutlinedButton(
+                    onClick = onNewGame,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = ScrabbleIcons.Restart,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text("New game")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun WordListChoiceRow(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    trailingActionLabel: String? = null,
+    onTrailingAction: (() -> Unit)? = null
+) {
+    val scheme = MaterialTheme.colorScheme
+    Surface(
+        color = if (selected) scheme.primaryContainer else scheme.surfaceContainer,
+        contentColor = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
+        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (trailingActionLabel != null && onTrailingAction != null) {
+                TextButton(
+                    onClick = onTrailingAction,
+                    modifier = Modifier.height(30.dp)
+                ) {
+                    Text(trailingActionLabel, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            if (selected) {
+                Icon(
+                    imageVector = ScrabbleIcons.Check,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsToggleRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange
+        )
+    }
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun BlankLetterPickerDialog(
+fun BlankLetterPickerCard(
     onSelect: (Char) -> Unit,
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Choose letter for blank") },
-        text = {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = MaterialTheme.shapes.extraLarge,
+        tonalElevation = 6.dp,
+        shadowElevation = 18.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = "Blank tile letter",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold
+            )
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -66,19 +272,20 @@ fun BlankLetterPickerDialog(
                     }
                 }
             }
-        },
-        confirmButton = {},
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Cancel")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel")
+                }
             }
         }
-    )
+    }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SwapTilesSheet(
+fun SwapTilesCard(
     rack: List<Tile>,
     selectedIds: Set<Int>,
     tilesInBag: Int,
@@ -86,23 +293,32 @@ fun SwapTilesSheet(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        tonalElevation = 6.dp,
+        shadowElevation = 18.dp,
+        modifier = Modifier.fillMaxWidth()
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp),
+                .padding(horizontal = 20.dp, vertical = 22.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
                     text = "Swap tiles",
                     style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Bold
                 )
                 Text(
-                    text = "Tap the tiles to return to the bag ($tilesInBag left). Swapping ends your turn.",
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = "$tilesInBag in bag",
+                    style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
@@ -114,12 +330,15 @@ fun SwapTilesSheet(
                 rack.forEach { tile ->
                     val selected = tile.id in selectedIds
                     Surface(
-                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+                        color = if (selected) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.surfaceContainer,
+                        contentColor = if (selected) MaterialTheme.colorScheme.onPrimary
+                        else MaterialTheme.colorScheme.onSurface,
                         shape = RoundedCornerShape(12.dp),
                         border = BorderStroke(
                             width = if (selected) 2.dp else 1.dp,
-                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+                            color = if (selected) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.outlineVariant
                         ),
                         modifier = Modifier
                             .weight(1f)
@@ -147,8 +366,6 @@ fun SwapTilesSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(4.dp))
-
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -164,10 +381,7 @@ fun SwapTilesSheet(
                     enabled = selectedIds.isNotEmpty(),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text(
-                        if (selectedIds.isEmpty()) "Swap"
-                        else "Swap ${selectedIds.size}"
-                    )
+                    Text(if (selectedIds.isEmpty()) "Swap" else "Swap ${selectedIds.size}")
                 }
             }
         }
@@ -175,23 +389,45 @@ fun SwapTilesSheet(
 }
 
 @Composable
-fun NewGameConfirmDialog(
+fun NewGameConfirmCard(
     onConfirm: () -> Unit,
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Start a new game?") },
-        text = { Text("Current board progress and scores will be discarded.") },
-        confirmButton = {
-            Button(onClick = onConfirm) {
-                Text("New game")
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Keep playing")
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = MaterialTheme.shapes.extraLarge,
+        tonalElevation = 6.dp,
+        shadowElevation = 18.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = "Start a new game?",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = "Current board and scores will be cleared.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel")
+                }
+                Spacer(modifier = Modifier.size(6.dp))
+                Button(onClick = onConfirm) {
+                    Text("New game")
+                }
             }
         }
-    )
+    }
 }

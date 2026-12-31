@@ -1,9 +1,23 @@
 package com.example.scrabble.ui
 
+import android.os.Build
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,6 +26,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -23,8 +39,6 @@ import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -35,94 +49,314 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.scrabble.game.GameState
 import com.example.scrabble.game.TurnPhase
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
 @Composable
 fun ScrabbleApp(viewModel: GameViewModel) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val snackbarHostState = remember { SnackbarHostState() }
+    val haptics = rememberScrabbleHaptics(state.settings.hapticsEnabled)
+    val motion = MaterialTheme.motionScheme
+    val density = LocalDensity.current
 
-    LaunchedEffect(state.snackMessage) {
-        val message = state.snackMessage ?: return@LaunchedEffect
-        snackbarHostState.showSnackbar(message)
-        viewModel.clearSnackMessage()
+    val boardTransform = remember { BoardTransformState() }
+    val dragController = remember(boardTransform) { DragController(boardTransform) }
+    val boardLiftPx = with(density) { 44.dp.toPx() }
+    val floatingHalfPx = with(density) { 26.dp.toPx() }
+    val edgePanMarginPx = with(density) { 38.dp.toPx() }
+
+    val customFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.importCustomWordList(uri)
+        }
     }
 
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        containerColor = MaterialTheme.colorScheme.background
-    ) { innerPadding ->
-        Box(
+    val overlayOpen = state.showSettingsMenu ||
+        state.pendingBlankPosition != null ||
+        state.showSwapSheet ||
+        state.showNewGameConfirm
+
+    val supportsBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val blurRadius by animateDpAsState(
+        targetValue = if (overlayOpen && supportsBlur) 18.dp else 0.dp,
+        animationSpec = motion.fastEffectsSpec(),
+        label = "overlayBlur"
+    )
+    val scrimAlpha by animateFloatAsState(
+        targetValue = when {
+            overlayOpen && supportsBlur -> 0.24f
+            overlayOpen -> 0.50f
+            else -> 0f
+        },
+        animationSpec = motion.fastEffectsSpec(),
+        label = "overlayScrim"
+    )
+
+    BackHandler(enabled = overlayOpen) {
+        when {
+            state.pendingBlankPosition != null -> viewModel.dismissBlankPicker()
+            state.showSwapSheet -> viewModel.closeSwapSheet()
+            state.showNewGameConfirm -> viewModel.requestNewGameDialog(false)
+            state.showSettingsMenu -> viewModel.closeSettingsMenu()
+        }
+    }
+
+    // Smooth auto-pan when dragging a tile near the edge of a zoomed-in board
+    LaunchedEffect(dragController.isDragging) {
+        while (dragController.isDragging) {
+            if (boardTransform.scale > 1.05f && dragController.isOverBoard) {
+                val bounds = boardTransform.gridBoundsInRoot
+                val pt = dragController.visualCenterInRoot
+                var dx = 0f
+                var dy = 0f
+                val step = 10f
+                if (pt.x - bounds.left < edgePanMarginPx) dx = step
+                else if (bounds.right - pt.x < edgePanMarginPx) dx = -step
+                if (pt.y - bounds.top < edgePanMarginPx) dy = step
+                else if (bounds.bottom - pt.y < edgePanMarginPx) dy = -step
+
+                if (dx != 0f || dy != 0f) {
+                    boardTransform.panBy(dx, dy)
+                    dragController.refreshHover()
+                    viewModel.updateHoverPreview(
+                        tile = dragController.activeTile,
+                        origin = dragController.origin,
+                        hoveredCell = dragController.hoveredBoardCell
+                    )
+                }
+            }
+            delay(16L)
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        // Main app layer (blurred smoothly when any menu/dialog is open)
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-        ) {
-            when {
-                state.isLoadingDictionary -> LoadingScreen()
-                state.dictionaryError != null -> ErrorScreen(
-                    message = state.dictionaryError!!,
-                    onRetry = viewModel::loadDictionary
-                )
-                else -> {
-                    AnimatedContent(
-                        targetState = state.game.phase,
-                        transitionSpec = { fadeIn() togetherWith fadeOut() },
-                        label = "phaseTransition"
-                    ) { phase ->
-                        when (phase) {
-                            TurnPhase.SETUP -> SetupScreen(
-                                wordCount = state.wordCount,
-                                onStart = viewModel::startNewGame
-                            )
-                            TurnPhase.PASS_PHONE -> PassPhoneScreen(
-                                game = state.game,
-                                onReveal = viewModel::revealTurn,
-                                onNewGame = { viewModel.requestNewGameDialog(true) }
-                            )
-                            TurnPhase.PLAYING -> PlayingScreen(
-                                state = state,
-                                viewModel = viewModel
-                            )
-                            TurnPhase.GAME_OVER -> GameOverScreen(
-                                game = state.game,
-                                onPlayAgain = viewModel::returnToSetup
-                            )
+                .then(if (supportsBlur && blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier)
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                when {
+                    state.isLoadingDictionary -> LoadingScreen()
+                    state.dictionaryError != null -> ErrorScreen(
+                        message = state.dictionaryError!!,
+                        onRetry = viewModel::initialize
+                    )
+                    else -> {
+                        AnimatedContent(
+                            targetState = state.game.phase,
+                            transitionSpec = {
+                                (fadeIn(motion.defaultEffectsSpec()) +
+                                    scaleIn(motion.defaultSpatialSpec(), initialScale = 0.96f)) togetherWith
+                                    (fadeOut(motion.fastEffectsSpec()) +
+                                        scaleOut(motion.fastSpatialSpec(), targetScale = 1.02f))
+                            },
+                            label = "phaseTransition"
+                        ) { phase ->
+                            when (phase) {
+                                TurnPhase.SETUP -> SetupScreen(
+                                    onOpenSettings = {
+                                        haptics.tap()
+                                        viewModel.openSettingsMenu()
+                                    },
+                                    onStart = { p1, p2 ->
+                                        haptics.success()
+                                        boardTransform.reset()
+                                        viewModel.startNewGame(p1, p2)
+                                    }
+                                )
+                                TurnPhase.PASS_PHONE -> PassPhoneScreen(
+                                    game = state.game,
+                                    onReveal = {
+                                        haptics.tap()
+                                        boardTransform.reset()
+                                        viewModel.revealTurn()
+                                    },
+                                    onOpenSettings = {
+                                        haptics.tap()
+                                        viewModel.openSettingsMenu()
+                                    }
+                                )
+                                TurnPhase.PLAYING -> PlayingScreen(
+                                    state = state,
+                                    viewModel = viewModel,
+                                    dragController = dragController,
+                                    boardLiftPx = boardLiftPx,
+                                    haptics = haptics
+                                )
+                                TurnPhase.GAME_OVER -> GameOverScreen(
+                                    game = state.game,
+                                    onOpenSettings = {
+                                        haptics.tap()
+                                        viewModel.openSettingsMenu()
+                                    },
+                                    onPlayAgain = {
+                                        haptics.tap()
+                                        boardTransform.reset()
+                                        viewModel.returnToSetup()
+                                    }
+                                )
+                            }
                         }
                     }
                 }
             }
         }
-    }
 
-    if (state.pendingBlankPosition != null) {
-        BlankLetterPickerDialog(
-            onSelect = viewModel::assignBlankLetter,
-            onDismiss = viewModel::dismissBlankPicker
-        )
-    }
+        // Dim scrim behind overlays (stronger fallback when blur isn't available)
+        if (scrimAlpha > 0.001f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = scrimAlpha))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {
+                        when {
+                            state.pendingBlankPosition != null -> viewModel.dismissBlankPicker()
+                            state.showSwapSheet -> viewModel.closeSwapSheet()
+                            state.showNewGameConfirm -> viewModel.requestNewGameDialog(false)
+                            state.showSettingsMenu -> viewModel.closeSettingsMenu()
+                        }
+                    }
+            )
+        }
 
-    if (state.showSwapSheet) {
-        SwapTilesSheet(
-            rack = state.game.activePlayer.rack,
-            selectedIds = state.swapSelectionIds,
-            tilesInBag = state.game.tilesRemaining,
-            onToggleTile = viewModel::toggleSwapTile,
-            onConfirm = viewModel::confirmSwap,
-            onDismiss = viewModel::closeSwapSheet
-        )
-    }
+        // Floating dragged tile rendered above everything in root space
+        val draggingTile = dragController.activeTile
+        if (draggingTile != null) {
+            val visualCenter = dragController.visualCenterInRoot
+            val overrideLetter = (dragController.origin as? DragOrigin.FromBoard)?.assignedLetter
+            FloatingDraggedTile(
+                tile = draggingTile,
+                displayLetterOverride = overrideLetter,
+                modifier = Modifier.offset {
+                    IntOffset(
+                        x = (visualCenter.x - floatingHalfPx).roundToInt(),
+                        y = (visualCenter.y - floatingHalfPx).roundToInt()
+                    )
+                }
+            )
+        }
 
-    if (state.showNewGameConfirm) {
-        NewGameConfirmDialog(
-            onConfirm = viewModel::returnToSetup,
-            onDismiss = { viewModel.requestNewGameDialog(false) }
-        )
+        // Centered modal overlays
+        AnimatedVisibility(
+            visible = state.showSettingsMenu,
+            enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec(), initialScale = 0.92f),
+            exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.94f),
+            modifier = Modifier.align(Alignment.Center)
+        ) {
+            SettingsMenuCard(
+                settings = state.settings,
+                wordCount = state.wordCount,
+                canStartNewGame = state.game.phase != TurnPhase.SETUP,
+                onSelectWordList = { option ->
+                    haptics.tap()
+                    viewModel.selectWordList(option)
+                },
+                onPickCustomFile = {
+                    haptics.tap()
+                    customFileLauncher.launch(arrayOf("text/plain", "*/*"))
+                },
+                onToggleHaptics = { enabled ->
+                    viewModel.setHapticsEnabled(enabled)
+                    if (enabled) haptics.tap()
+                },
+                onToggleDynamicColor = { enabled ->
+                    haptics.tap()
+                    viewModel.setDynamicColor(enabled)
+                },
+                onNewGame = {
+                    haptics.tap()
+                    viewModel.requestNewGameDialog(true)
+                },
+                onDismiss = {
+                    haptics.tap()
+                    viewModel.closeSettingsMenu()
+                }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = state.pendingBlankPosition != null,
+            enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec(), initialScale = 0.92f),
+            exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.94f),
+            modifier = Modifier.align(Alignment.Center)
+        ) {
+            BlankLetterPickerCard(
+                onSelect = { letter ->
+                    haptics.place()
+                    viewModel.assignBlankLetter(letter)
+                },
+                onDismiss = viewModel::dismissBlankPicker
+            )
+        }
+
+        AnimatedVisibility(
+            visible = state.showNewGameConfirm,
+            enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec(), initialScale = 0.92f),
+            exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.94f),
+            modifier = Modifier.align(Alignment.Center)
+        ) {
+            NewGameConfirmCard(
+                onConfirm = {
+                    haptics.tap()
+                    boardTransform.reset()
+                    viewModel.returnToSetup()
+                },
+                onDismiss = { viewModel.requestNewGameDialog(false) }
+            )
+        }
+
+        // Bottom sheet overlay for swapping tiles
+        AnimatedVisibility(
+            visible = state.showSwapSheet,
+            enter = slideInVertically(motion.defaultSpatialSpec()) { it } + fadeIn(),
+            exit = slideOutVertically(motion.fastSpatialSpec()) { it } + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+        ) {
+            SwapTilesCard(
+                rack = state.game.activePlayer.rack,
+                selectedIds = state.swapSelectionIds,
+                tilesInBag = state.game.tilesRemaining,
+                onToggleTile = { id ->
+                    haptics.tick()
+                    viewModel.toggleSwapTile(id)
+                },
+                onConfirm = {
+                    if (viewModel.confirmSwap()) {
+                        haptics.success()
+                    } else {
+                        haptics.error()
+                    }
+                },
+                onDismiss = viewModel::closeSwapSheet
+            )
+        }
     }
 }
 
@@ -141,14 +375,8 @@ private fun LoadingScreen() {
             style = MaterialTheme.typography.displaySmall,
             fontWeight = FontWeight.Bold
         )
-        Spacer(modifier = Modifier.height(8.dp))
-        Text(
-            text = "Loading ENABLE dictionary…",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
         Spacer(modifier = Modifier.height(24.dp))
-        LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth(0.7f))
+        LinearWavyProgressIndicator(modifier = Modifier.fillMaxWidth(0.65f))
     }
 }
 
@@ -182,68 +410,73 @@ private fun ErrorScreen(message: String, onRetry: () -> Unit) {
 
 @Composable
 private fun SetupScreen(
-    wordCount: Int,
+    onOpenSettings: () -> Unit,
     onStart: (String, String) -> Unit
 ) {
     var player1 by remember { mutableStateOf("Player 1") }
     var player2 by remember { mutableStateOf("Player 2") }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 24.dp, vertical = 32.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(
-            text = "Scrabble",
-            style = MaterialTheme.typography.displayMedium,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = "Pass & Play · %,d words".format(wordCount),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(32.dp))
-
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = MaterialTheme.shapes.extraLarge,
-            modifier = Modifier.fillMaxWidth()
+    Box(modifier = Modifier.fillMaxSize()) {
+        IconButton(
+            onClick = onOpenSettings,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(12.dp)
         ) {
-            Column(
-                modifier = Modifier.padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+            Icon(imageVector = ScrabbleIcons.Menu, contentDescription = "Menu")
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 24.dp, vertical = 32.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = "Scrabble",
+                style = MaterialTheme.typography.displayMedium,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Spacer(modifier = Modifier.height(32.dp))
+
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = MaterialTheme.shapes.extraLarge,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                OutlinedTextField(
-                    value = player1,
-                    onValueChange = { player1 = it.take(18) },
-                    label = { Text("Player 1") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = player2,
-                    onValueChange = { player2 = it.take(18) },
-                    label = { Text("Player 2") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Button(
-                    onClick = { onStart(player1, player2) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text(
-                        text = "Start game",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
+                    OutlinedTextField(
+                        value = player1,
+                        onValueChange = { player1 = it.take(18) },
+                        label = { Text("Player 1") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
                     )
+                    OutlinedTextField(
+                        value = player2,
+                        onValueChange = { player2 = it.take(18) },
+                        label = { Text("Player 2") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Button(
+                        onClick = { onStart(player1, player2) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                    ) {
+                        Text(
+                            text = "Start game",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
         }
@@ -254,8 +487,9 @@ private fun SetupScreen(
 private fun PassPhoneScreen(
     game: GameState,
     onReveal: () -> Unit,
-    onNewGame: () -> Unit
+    onOpenSettings: () -> Unit
 ) {
+    val motion = MaterialTheme.motionScheme
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -268,15 +502,12 @@ private fun PassPhoneScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
-                text = "${game.tilesRemaining} tiles left",
+                text = "${game.tilesRemaining} left",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-            IconButton(onClick = onNewGame) {
-                Icon(
-                    imageVector = ScrabbleIcons.Restart,
-                    contentDescription = "New game"
-                )
+            IconButton(onClick = onOpenSettings) {
+                Icon(imageVector = ScrabbleIcons.Menu, contentDescription = "Menu")
             }
         }
 
@@ -345,11 +576,20 @@ private fun PassPhoneScreen(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Text(
-                                    text = player.score.toString(),
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                AnimatedContent(
+                                    targetState = player.score,
+                                    transitionSpec = {
+                                        (slideInVertically(motion.fastSpatialSpec()) { it / 2 } + fadeIn()) togetherWith
+                                            (slideOutVertically(motion.fastSpatialSpec()) { -it / 2 } + fadeOut())
+                                    },
+                                    label = "passPhoneScore"
+                                ) { score ->
+                                    Text(
+                                        text = score.toString(),
+                                        style = MaterialTheme.typography.headlineSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }
@@ -364,7 +604,7 @@ private fun PassPhoneScreen(
                         .height(54.dp)
                 ) {
                     Text(
-                        text = "Tap to start turn",
+                        text = "Start turn",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -379,11 +619,49 @@ private fun PassPhoneScreen(
 @Composable
 private fun PlayingScreen(
     state: ScrabbleUiState,
-    viewModel: GameViewModel
+    viewModel: GameViewModel,
+    dragController: DragController,
+    boardLiftPx: Float,
+    haptics: ScrabbleHaptics
 ) {
     val game = state.game
+    val motion = MaterialTheme.motionScheme
     val placedIds = remember(state.draftPlacements) {
         state.draftPlacements.map { it.tile.id }.toSet()
+    }
+    val activePreview = state.hoverPreview ?: state.movePreview
+
+    val onDragMove: (androidx.compose.ui.geometry.Offset) -> Unit = { rootPos ->
+        val (cellChanged, slotChanged) = dragController.updatePointer(rootPos)
+        if (cellChanged != null || slotChanged != null) {
+            haptics.tick()
+        }
+        viewModel.updateHoverPreview(
+            tile = dragController.activeTile,
+            origin = dragController.origin,
+            hoveredCell = dragController.hoveredBoardCell
+        )
+    }
+
+    val onDragEnd: () -> Unit = {
+        val tile = dragController.activeTile
+        val origin = dragController.origin
+        if (tile != null && origin != null) {
+            val handled = viewModel.handleDrop(
+                tile = tile,
+                origin = origin,
+                hoveredBoardCell = dragController.hoveredBoardCell,
+                isOverRack = dragController.isOverRack,
+                hoveredRackSlot = dragController.hoveredRackSlot
+            )
+            if (handled) haptics.place()
+        }
+        dragController.clear()
+    }
+
+    val onDragCancel: () -> Unit = {
+        viewModel.updateHoverPreview(null, null, null)
+        dragController.clear()
     }
 
     Column(
@@ -392,7 +670,7 @@ private fun PlayingScreen(
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Scoreboard strip
+        // Scoreboard strip + bag count + menu button
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -422,11 +700,20 @@ private fun PlayingScreen(
                             modifier = Modifier.weight(1f)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = player.score.toString(),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
+                        AnimatedContent(
+                            targetState = player.score,
+                            transitionSpec = {
+                                (slideInVertically(motion.fastSpatialSpec()) { it / 2 } + fadeIn()) togetherWith
+                                    (slideOutVertically(motion.fastSpatialSpec()) { -it / 2 } + fadeOut())
+                            },
+                            label = "headerScore"
+                        ) { score ->
+                            Text(
+                                text = score.toString(),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }
@@ -444,18 +731,21 @@ private fun PlayingScreen(
             }
 
             IconButton(
-                onClick = { viewModel.requestNewGameDialog(true) },
+                onClick = {
+                    haptics.tap()
+                    viewModel.openSettingsMenu()
+                },
                 modifier = Modifier.size(38.dp)
             ) {
                 Icon(
-                    imageVector = ScrabbleIcons.Restart,
-                    contentDescription = "New game",
+                    imageVector = ScrabbleIcons.Menu,
+                    contentDescription = "Menu",
                     modifier = Modifier.size(20.dp)
                 )
             }
         }
 
-        // Board centered vertically with generous space
+        // Board centered vertically with unclipped frame & zoom/drag support
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -466,38 +756,92 @@ private fun PlayingScreen(
                 committedBoard = game.board,
                 draftPlacements = state.draftPlacements,
                 lastTurnPositions = game.lastTurnSummary?.placedPositions.orEmpty(),
+                dragController = dragController,
                 hasSelectedRackTile = state.selectedRackTileId != null,
-                onCellClick = viewModel::onBoardCellClick
+                onCellClick = { pos ->
+                    val before = state.draftPlacements.size
+                    viewModel.onBoardCellClick(pos)
+                    if (before != state.draftPlacements.size || state.selectedRackTileId != null) {
+                        haptics.place()
+                    }
+                },
+                onStartBoardDrag = { tile, pos, assignedLetter, rootPos ->
+                    haptics.tap()
+                    dragController.start(
+                        tile = tile,
+                        origin = DragOrigin.FromBoard(pos, assignedLetter),
+                        rootPos = rootPos,
+                        boardLiftPx = boardLiftPx
+                    )
+                    viewModel.updateHoverPreview(tile, dragController.origin, dragController.hoveredBoardCell)
+                },
+                onDragMove = onDragMove,
+                onDragEnd = onDragEnd,
+                onDragCancel = onDragCancel
             )
         }
 
-        // Live validation / scoring feedback
+        // Live score preview & error messages only (no instructional hints)
         TurnFeedbackBanner(
-            movePreview = state.movePreview,
-            hasDraft = state.draftPlacements.isNotEmpty(),
-            hasSelectedTile = state.selectedRackTileId != null,
-            isFirstMove = game.isFirstMove
+            activePreview = activePreview,
+            errorBannerMessage = state.errorBannerMessage
         )
 
-        // Player rack
+        // Rack with spring shuffle, reorder & drag source
         TileRack(
             rack = game.activePlayer.rack,
             placedIds = placedIds,
             selectedTileId = state.selectedRackTileId,
-            onTileClick = viewModel::onRackTileClick,
-            onShuffle = viewModel::shuffleRack,
-            onRecall = viewModel::recallAllDraft
+            dragController = dragController,
+            onTileClick = { tile ->
+                haptics.tap()
+                viewModel.onRackTileClick(tile)
+            },
+            onStartRackDrag = { tile, index, rootPos ->
+                haptics.tap()
+                dragController.start(
+                    tile = tile,
+                    origin = DragOrigin.FromRack(index),
+                    rootPos = rootPos,
+                    boardLiftPx = boardLiftPx
+                )
+            },
+            onDragMove = onDragMove,
+            onDragEnd = onDragEnd,
+            onShuffle = {
+                haptics.tap()
+                viewModel.shuffleRack()
+            },
+            onRecall = {
+                haptics.place()
+                viewModel.recallAllDraft()
+            }
         )
 
         // Turn actions
         TurnActionBar(
-            movePreview = state.movePreview,
+            activePreview = activePreview,
             canSwap = game.canSwap,
             hasDraft = state.draftPlacements.isNotEmpty(),
-            onPass = viewModel::passTurn,
-            onSwap = viewModel::openSwapSheet,
-            onRecall = viewModel::recallAllDraft,
-            onPlay = viewModel::playDraftMove
+            onPass = {
+                haptics.tap()
+                viewModel.passTurn()
+            },
+            onSwap = {
+                haptics.tap()
+                viewModel.openSwapSheet()
+            },
+            onRecall = {
+                haptics.place()
+                viewModel.recallAllDraft()
+            },
+            onPlay = {
+                if (viewModel.playDraftMove()) {
+                    haptics.success()
+                } else {
+                    haptics.error()
+                }
+            }
         )
     }
 }
@@ -505,6 +849,7 @@ private fun PlayingScreen(
 @Composable
 private fun GameOverScreen(
     game: GameState,
+    onOpenSettings: () -> Unit,
     onPlayAgain: () -> Unit
 ) {
     val breakdown = game.endGameBreakdown
@@ -514,111 +859,122 @@ private fun GameOverScreen(
         else -> "${game.players[breakdown.winnerIndices.first()].name} wins!"
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Text(
-            text = "Game over",
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        Text(
-            text = headline,
-            style = MaterialTheme.typography.displaySmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary,
-            textAlign = TextAlign.Center
-        )
-        breakdown?.let {
-            Spacer(modifier = Modifier.height(6.dp))
+    Box(modifier = Modifier.fillMaxSize()) {
+        IconButton(
+            onClick = onOpenSettings,
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(12.dp)
+        ) {
+            Icon(imageVector = ScrabbleIcons.Menu, contentDescription = "Menu")
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
             Text(
-                text = it.reason,
-                style = MaterialTheme.typography.bodyMedium,
+                text = "Game over",
+                style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-        }
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = headline,
+                style = MaterialTheme.typography.displaySmall,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                textAlign = TextAlign.Center
+            )
+            breakdown?.let {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = it.reason,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
 
-        Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            shape = MaterialTheme.shapes.extraLarge,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(
-                modifier = Modifier.padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                shape = MaterialTheme.shapes.extraLarge,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                game.players.forEachIndexed { index, player ->
-                    val isWinner = breakdown?.winnerIndices?.contains(index) == true
-                    val adjustment = breakdown?.rackAdjustments?.getOrNull(index) ?: 0
-                    val adjText = when {
-                        adjustment > 0 -> "+$adjustment rack bonus"
-                        adjustment < 0 -> "$adjustment remaining tiles"
-                        else -> "0 rack adjustment"
-                    }
-                    Surface(
-                        color = if (isWinner) MaterialTheme.colorScheme.primaryContainer
-                        else MaterialTheme.colorScheme.surfaceContainerHigh,
-                        shape = MaterialTheme.shapes.large,
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    game.players.forEachIndexed { index, player ->
+                        val isWinner = breakdown?.winnerIndices?.contains(index) == true
+                        val adjustment = breakdown?.rackAdjustments?.getOrNull(index) ?: 0
+                        val adjText = when {
+                            adjustment > 0 -> "+$adjustment rack bonus"
+                            adjustment < 0 -> "$adjustment remaining tiles"
+                            else -> "0 rack adjustment"
+                        }
+                        Surface(
+                            color = if (isWinner) MaterialTheme.colorScheme.primaryContainer
+                            else MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = MaterialTheme.shapes.large,
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Column {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column {
+                                    Text(
+                                        text = player.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = adjText,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                                 Text(
-                                    text = player.name,
-                                    style = MaterialTheme.typography.titleMedium,
+                                    text = player.score.toString(),
+                                    style = MaterialTheme.typography.headlineMedium,
                                     fontWeight = FontWeight.Bold
                                 )
-                                Text(
-                                    text = adjText,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
                             }
-                            Text(
-                                text = player.score.toString(),
-                                style = MaterialTheme.typography.headlineMedium,
-                                fontWeight = FontWeight.Bold
-                            )
                         }
                     }
-                }
 
-                game.bestWord?.let { best ->
-                    Text(
-                        text = "Highest word: ${best.word} (${best.score} pts by ${best.playerName})",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    game.bestWord?.let { best ->
+                        Text(
+                            text = "Highest word: ${best.word} (${best.score} pts by ${best.playerName})",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             }
-        }
 
-        Spacer(modifier = Modifier.height(24.dp))
+            Spacer(modifier = Modifier.height(24.dp))
 
-        Button(
-            onClick = onPlayAgain,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(52.dp)
-        ) {
-            Text(
-                text = "Play again",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.SemiBold
-            )
+            Button(
+                onClick = onPlayAgain,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+            ) {
+                Text(
+                    text = "Play again",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
         }
     }
 }

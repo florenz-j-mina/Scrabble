@@ -76,4 +76,31 @@ object ScrabbleIcons {
             }
         }.build()
     }
+
+    val Menu: ImageVector by lazy {
+        ImageVector.Builder("Menu", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2f,
+                strokeLineCap = StrokeCap.Round
+            ) {
+                moveTo(4f, 7f); lineTo(20f, 7f)
+                moveTo(4f, 12f); lineTo(20f, 12f)
+                moveTo(4f, 17f); lineTo(20f, 17f)
+            }
+        }.build()
+    }
+
+    val Check: ImageVector by lazy {
+        ImageVector.Builder("Check", 24.dp, 24.dp, 24f, 24f).apply {
+            path(
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 2.4f,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round
+            ) {
+                moveTo(5f, 12.5f); lineTo(9.5f, 17f); lineTo(19f, 7f)
+            }
+        }.build()
+    }
 }
