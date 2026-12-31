@@ -236,7 +236,7 @@ fun WordDefinitionCard(
                                 shape = RoundedCornerShape(999.dp)
                             ) {
                                 Text(
-                                    text = "${entry.totalPoints} pts",
+                                    text = "Base · ${entry.totalPoints} pts",
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.SemiBold,
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)

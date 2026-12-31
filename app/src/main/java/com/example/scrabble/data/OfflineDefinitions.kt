@@ -12,7 +12,7 @@ import java.util.Locale
 import java.util.zip.GZIPInputStream
 
 object OfflineDefinitions {
-    private const val ASSET_FILE = "definitions.tsv.gz"
+    private const val ASSET_FILE = "definitions.bin"
     private val loadMutex = Mutex()
 
     @Volatile
