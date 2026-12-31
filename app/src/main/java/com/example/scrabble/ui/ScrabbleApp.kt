@@ -41,6 +41,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -101,6 +102,9 @@ fun ScrabbleApp(viewModel: GameViewModel) {
     val edgePanMarginPx = with(density) { 38.dp.toPx() }
 
     val overlayOpen = state.showSettingsMenu ||
+        state.showMoveLog ||
+        state.showGameHistory ||
+        state.showTileDistribution ||
         state.definitionDialog != null ||
         state.pendingBlankPosition != null ||
         state.showSwapSheet ||
@@ -122,6 +126,9 @@ fun ScrabbleApp(viewModel: GameViewModel) {
             state.showSwapSheet -> viewModel.closeSwapSheet()
             state.showPassConfirm -> viewModel.requestPassDialog(false)
             state.showNewGameConfirm -> viewModel.requestNewGameDialog(false)
+            state.showTileDistribution -> viewModel.closeTileDistribution()
+            state.showMoveLog -> viewModel.closeMoveLog()
+            state.showGameHistory -> viewModel.closeGameHistory()
             state.definitionDialog != null -> viewModel.dismissDefinitionDialog()
             state.showSettingsMenu -> viewModel.closeSettingsMenu()
             else -> viewModel.requestExitDialog(true)
@@ -236,6 +243,11 @@ fun ScrabbleApp(viewModel: GameViewModel) {
                                         haptics.tap()
                                         viewModel.openSettingsMenu()
                                     },
+                                    onRematch = {
+                                        haptics.success()
+                                        boardTransform.resetImmediate()
+                                        viewModel.rematch()
+                                    },
                                     onPlayAgain = {
                                         haptics.tap()
                                         boardTransform.resetImmediate()
@@ -265,6 +277,9 @@ fun ScrabbleApp(viewModel: GameViewModel) {
                             state.showSwapSheet -> viewModel.closeSwapSheet()
                             state.showPassConfirm -> viewModel.requestPassDialog(false)
                             state.showNewGameConfirm -> viewModel.requestNewGameDialog(false)
+                            state.showTileDistribution -> viewModel.closeTileDistribution()
+                            state.showMoveLog -> viewModel.closeMoveLog()
+                            state.showGameHistory -> viewModel.closeGameHistory()
                             state.definitionDialog != null -> viewModel.dismissDefinitionDialog()
                             state.showSettingsMenu -> viewModel.closeSettingsMenu()
                         }
@@ -290,7 +305,7 @@ fun ScrabbleApp(viewModel: GameViewModel) {
         }
 
         AnimatedVisibility(
-            visible = state.showSettingsMenu,
+            visible = state.showSettingsMenu && !state.showMoveLog && !state.showGameHistory,
             enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec(), initialScale = 0.92f),
             exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.94f),
             modifier = Modifier.align(Alignment.Center)
@@ -299,6 +314,7 @@ fun ScrabbleApp(viewModel: GameViewModel) {
                 settings = state.settings,
                 wordCount = state.wordCount,
                 canChangeWordList = state.game.phase == TurnPhase.SETUP,
+                canShowMoveLog = state.game.phase == TurnPhase.PLAYING || state.game.phase == TurnPhase.PASS_PHONE,
                 canStartNewGame = state.game.phase != TurnPhase.SETUP,
                 onSelectWordList = { option ->
                     haptics.tap()
@@ -316,6 +332,14 @@ fun ScrabbleApp(viewModel: GameViewModel) {
                     haptics.tap()
                     viewModel.setDynamicColor(enabled)
                 },
+                onOpenMoveLog = {
+                    haptics.tap()
+                    viewModel.openMoveLog()
+                },
+                onOpenGameHistory = {
+                    haptics.tap()
+                    viewModel.openGameHistory()
+                },
                 onNewGame = {
                     haptics.tap()
                     viewModel.requestNewGameDialog(true)
@@ -324,6 +348,48 @@ fun ScrabbleApp(viewModel: GameViewModel) {
                     haptics.tap()
                     viewModel.closeSettingsMenu()
                 }
+            )
+        }
+
+        AnimatedVisibility(
+            visible = state.showMoveLog,
+            enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec(), initialScale = 0.92f),
+            exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.94f),
+            modifier = Modifier.align(Alignment.Center)
+        ) {
+            MoveLogCard(
+                entries = state.game.moveLog,
+                onDismiss = viewModel::closeMoveLog
+            )
+        }
+
+        AnimatedVisibility(
+            visible = state.showGameHistory,
+            enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec(), initialScale = 0.92f),
+            exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.94f),
+            modifier = Modifier.align(Alignment.Center)
+        ) {
+            GameHistoryCard(
+                records = state.gameHistory,
+                onClearHistory = {
+                    haptics.tap()
+                    viewModel.clearGameHistory()
+                },
+                onDismiss = viewModel::closeGameHistory
+            )
+        }
+
+        AnimatedVisibility(
+            visible = state.showTileDistribution,
+            enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec(), initialScale = 0.92f),
+            exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.94f),
+            modifier = Modifier.align(Alignment.Center)
+        ) {
+            TileDistributionCard(
+                unseenTiles = state.game.bag + state.game.opponentPlayer.rack,
+                bagCount = state.game.tilesRemaining,
+                opponentRackCount = state.game.opponentPlayer.rack.size,
+                onDismiss = viewModel::closeTileDistribution
             )
         }
 
@@ -895,6 +961,10 @@ private fun PlayingScreen(
             }
 
             Surface(
+                onClick = {
+                    haptics.tap()
+                    viewModel.openTileDistribution()
+                },
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                 shape = MaterialTheme.shapes.large
             ) {
@@ -1029,6 +1099,7 @@ private fun PlayingScreen(
 private fun GameOverScreen(
     game: GameState,
     onOpenSettings: () -> Unit,
+    onRematch: () -> Unit,
     onPlayAgain: () -> Unit
 ) {
     val breakdown = game.endGameBreakdown
@@ -1143,14 +1214,27 @@ private fun GameOverScreen(
             Spacer(modifier = Modifier.height(24.dp))
 
             Button(
-                onClick = onPlayAgain,
+                onClick = onRematch,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(52.dp)
             ) {
                 Text(
-                    text = "Play again",
+                    text = "Rematch",
                     style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onPlayAgain,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+            ) {
+                Text(
+                    text = "New game",
+                    style = MaterialTheme.typography.titleSmall,
                     fontWeight = FontWeight.SemiBold
                 )
             }

@@ -68,6 +68,14 @@ data class EndGameBreakdown(
     val winnerIndices: List<Int>
 )
 
+data class MoveLogEntry(
+    val turnNumber: Int,
+    val playerName: String,
+    val action: String,
+    val pointsEarned: Int,
+    val isBingo: Boolean = false
+)
+
 data class GameState(
     val board: Map<Position, PlacedTile> = emptyMap(),
     val bag: List<Tile> = emptyList(),
@@ -77,7 +85,8 @@ data class GameState(
     val consecutiveScorelessTurns: Int = 0,
     val lastTurnSummary: LastTurnSummary? = null,
     val bestWord: BestWordRecord? = null,
-    val endGameBreakdown: EndGameBreakdown? = null
+    val endGameBreakdown: EndGameBreakdown? = null,
+    val moveLog: List<MoveLogEntry> = emptyList()
 ) {
     val activePlayer: PlayerState get() = players[activePlayerIndex]
     val opponentIndex: Int get() = 1 - activePlayerIndex

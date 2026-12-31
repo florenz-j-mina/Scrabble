@@ -7,6 +7,8 @@ import com.example.scrabble.data.AppSettings
 import com.example.scrabble.data.AssetDictionaryLoader
 import com.example.scrabble.data.BoardColorStyle
 import com.example.scrabble.data.GameStorage
+import com.example.scrabble.data.GameHistoryRecord
+import com.example.scrabble.data.GameHistoryStore
 import com.example.scrabble.data.OfflineDefinitions
 import com.example.scrabble.data.SavedGameData
 import com.example.scrabble.data.SettingsStore
@@ -56,6 +58,10 @@ data class ScrabbleUiState(
     val pendingBlankTile: Tile? = null,
     val movePreview: MoveResult? = null,
     val hoverPreview: MoveResult? = null,
+    val gameHistory: List<GameHistoryRecord> = emptyList(),
+    val showMoveLog: Boolean = false,
+    val showGameHistory: Boolean = false,
+    val showTileDistribution: Boolean = false,
     val definitionDialog: WordDefinitionState? = null,
     val showSettingsMenu: Boolean = false,
     val showSwapSheet: Boolean = false,
@@ -82,6 +88,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             val app = getApplication<Application>()
             val settings = SettingsStore.load(app)
             val savedGame = GameStorage.load(app)
+            val history = GameHistoryStore.load(app)
 
             runCatching {
                 AssetDictionaryLoader.load(app, settings.wordList)
@@ -98,6 +105,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         isLoadingDictionary = false,
                         settings = settings,
+                        gameHistory = history,
                         wordCount = loaded.wordCount,
                         game = restoredGame ?: it.game,
                         draftPlacements = restoredDraft,
@@ -236,7 +244,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun closeSettingsMenu() {
-        _uiState.update { it.copy(showSettingsMenu = false) }
+        _uiState.update { it.copy(showSettingsMenu = false, showMoveLog = false, showGameHistory = false, showTileDistribution = false) }
     }
 
     fun requestPassDialog(show: Boolean) {
@@ -264,6 +272,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 hoverPreview = null,
                 definitionDialog = null,
                 showSettingsMenu = false,
+                showMoveLog = false,
+                showGameHistory = false,
+                showTileDistribution = false,
                 showSwapSheet = false,
                 swapSelectionIds = emptySet(),
                 showPassConfirm = false,
@@ -611,6 +622,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             persistGame()
+            recordGameIfOver(nextGame)
             true
         } else {
             val reason = (result as? MoveResult.Invalid)?.reason
@@ -620,9 +632,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun passTurn() {
+        val nextGame = ScrabbleEngine.passTurn(_uiState.value.game)
         _uiState.update { current ->
             current.copy(
-                game = ScrabbleEngine.passTurn(current.game),
+                game = nextGame,
                 draftPlacements = emptyList(),
                 selectedRackTileId = null,
                 movePreview = null,
@@ -635,6 +648,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             )
         }
         persistGame()
+        recordGameIfOver(nextGame)
     }
 
     fun openSwapSheet() {
@@ -691,6 +705,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
                 persistGame()
+                recordGameIfOver(nextGame)
             }
             .onFailure { err ->
                 _uiState.update { it.copy(errorBannerMessage = err.message ?: "Unable to swap tiles") }
@@ -699,7 +714,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun requestNewGameDialog(show: Boolean) {
-        _uiState.update { it.copy(showSettingsMenu = false, showNewGameConfirm = show) }
+        _uiState.update { it.copy(showSettingsMenu = false, showMoveLog = false, showGameHistory = false, showTileDistribution = false, showNewGameConfirm = show) }
     }
 
     fun returnToSetup() {
@@ -712,12 +727,79 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 hoverPreview = null,
                 definitionDialog = null,
                 showSettingsMenu = false,
+                showMoveLog = false,
+                showGameHistory = false,
+                showTileDistribution = false,
                 showPassConfirm = false,
                 showNewGameConfirm = false,
                 errorBannerMessage = null
             )
         }
         viewModelScope.launch { GameStorage.clear(getApplication()) }
+    }
+
+    fun openMoveLog() {
+        _uiState.update { it.copy(showMoveLog = true) }
+    }
+
+    fun closeMoveLog() {
+        _uiState.update { it.copy(showMoveLog = false) }
+    }
+
+    fun openGameHistory() {
+        _uiState.update { it.copy(showGameHistory = true) }
+    }
+
+    fun closeGameHistory() {
+        _uiState.update { it.copy(showGameHistory = false) }
+    }
+
+    fun clearGameHistory() {
+        _uiState.update { it.copy(gameHistory = emptyList()) }
+        viewModelScope.launch { GameHistoryStore.clear(getApplication()) }
+    }
+
+    fun openTileDistribution() {
+        _uiState.update { it.copy(showTileDistribution = true) }
+    }
+
+    fun closeTileDistribution() {
+        _uiState.update { it.copy(showTileDistribution = false) }
+    }
+
+    fun rematch() {
+        val currentPlayers = _uiState.value.game.players
+        val nextFirst = currentPlayers.getOrNull(1)?.name ?: "Player 1"
+        val nextSecond = currentPlayers.getOrNull(0)?.name ?: "Player 2"
+        startNewGame(player1Name = nextFirst, player2Name = nextSecond)
+    }
+
+    private fun recordGameIfOver(game: GameState) {
+        if (game.phase != TurnPhase.GAME_OVER) return
+        val p1 = game.players[0]
+        val p2 = game.players[1]
+        val winners = game.endGameBreakdown?.winnerIndices.orEmpty()
+        val winnerLabel = when {
+            winners.size == 1 -> "${game.players[winners.first()].name} won"
+            else -> "Tie"
+        }
+        val now = System.currentTimeMillis()
+        val entry = GameHistoryRecord(
+            id = now,
+            timestampMillis = now,
+            player1Name = p1.name,
+            player1Score = p1.score,
+            player2Name = p2.name,
+            player2Score = p2.score,
+            winnerLabel = winnerLabel,
+            bestWord = game.bestWord?.word,
+            bestWordScore = game.bestWord?.score,
+            bestWordPlayer = game.bestWord?.playerName
+        )
+        viewModelScope.launch {
+            val updated = GameHistoryStore.add(getApplication(), entry)
+            _uiState.update { it.copy(gameHistory = updated) }
+        }
     }
 
     private fun persistGame() {

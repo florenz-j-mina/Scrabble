@@ -5,6 +5,7 @@ import com.example.scrabble.game.BestWordRecord
 import com.example.scrabble.game.EndGameBreakdown
 import com.example.scrabble.game.GameState
 import com.example.scrabble.game.LastTurnSummary
+import com.example.scrabble.game.MoveLogEntry
 import com.example.scrabble.game.PlacedTile
 import com.example.scrabble.game.PlayerState
 import com.example.scrabble.game.Position
@@ -75,6 +76,19 @@ object GameStorage {
                             put("rack", JSONArray().apply {
                                 player.rack.forEach { put(encodeTile(it)) }
                             })
+                        }
+                    )
+                }
+            })
+            put("moveLog", JSONArray().apply {
+                game.moveLog.forEach { entry ->
+                    put(
+                        JSONObject().apply {
+                            put("turn", entry.turnNumber)
+                            put("player", entry.playerName)
+                            put("action", entry.action)
+                            put("points", entry.pointsEarned)
+                            put("bingo", entry.isBingo)
                         }
                     )
                 }
@@ -191,6 +205,21 @@ object GameStorage {
             )
         }
 
+        val logArr = json.optJSONArray("moveLog") ?: JSONArray()
+        val moveLog = ArrayList<MoveLogEntry>(logArr.length())
+        for (i in 0 until logArr.length()) {
+            val lObj = logArr.getJSONObject(i)
+            moveLog.add(
+                MoveLogEntry(
+                    turnNumber = lObj.getInt("turn"),
+                    playerName = lObj.getString("player"),
+                    action = lObj.getString("action"),
+                    pointsEarned = lObj.getInt("points"),
+                    isBingo = lObj.optBoolean("bingo", false)
+                )
+            )
+        }
+
         val phase = runCatching {
             TurnPhase.valueOf(json.getString("phase"))
         }.getOrDefault(TurnPhase.PLAYING)
@@ -205,7 +234,8 @@ object GameStorage {
                 consecutiveScorelessTurns = json.optInt("consecutiveScorelessTurns", 0),
                 lastTurnSummary = lastTurnSummary,
                 bestWord = bestWord,
-                endGameBreakdown = endGameBreakdown
+                endGameBreakdown = endGameBreakdown,
+                moveLog = moveLog
             ),
             draftPlacements = draft
         )

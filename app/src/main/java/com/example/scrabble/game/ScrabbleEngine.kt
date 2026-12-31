@@ -79,6 +79,14 @@ object ScrabbleEngine {
             placedPositions = draftPlacements.map { it.position }.toSet()
         )
 
+        val logEntry = MoveLogEntry(
+            turnNumber = state.moveLog.size + 1,
+            playerName = active.name,
+            action = primaryWords,
+            pointsEarned = result.totalScore,
+            isBingo = result.isBingo
+        )
+
         val highestNewWord = result.words.maxByOrNull { it.score }
         val newBestWord = if (
             highestNewWord != null &&
@@ -95,7 +103,8 @@ object ScrabbleEngine {
             players = updatedPlayers,
             consecutiveScorelessTurns = 0,
             lastTurnSummary = summary,
-            bestWord = newBestWord
+            bestWord = newBestWord,
+            moveLog = state.moveLog + logEntry
         )
 
         val finalState = if (newRack.isEmpty() && mutableBag.isEmpty()) {
@@ -120,9 +129,16 @@ object ScrabbleEngine {
             pointsEarned = 0
         )
 
+        val logEntry = MoveLogEntry(
+            turnNumber = state.moveLog.size + 1,
+            playerName = active.name,
+            action = "Passed",
+            pointsEarned = 0
+        )
         val baseNext = state.copy(
             consecutiveScorelessTurns = nextScoreless,
-            lastTurnSummary = summary
+            lastTurnSummary = summary,
+            moveLog = state.moveLog + logEntry
         )
 
         return if (nextScoreless >= MAX_CONSECUTIVE_SCORELESS_TURNS) {
@@ -175,11 +191,18 @@ object ScrabbleEngine {
             pointsEarned = 0
         )
 
+        val logEntry = MoveLogEntry(
+            turnNumber = state.moveLog.size + 1,
+            playerName = active.name,
+            action = "Swapped $countLabel",
+            pointsEarned = 0
+        )
         val baseNext = state.copy(
             bag = mutableBag,
             players = updatedPlayers,
             consecutiveScorelessTurns = nextScoreless,
-            lastTurnSummary = summary
+            lastTurnSummary = summary,
+            moveLog = state.moveLog + logEntry
         )
 
         val finalState = if (nextScoreless >= MAX_CONSECUTIVE_SCORELESS_TURNS) {
