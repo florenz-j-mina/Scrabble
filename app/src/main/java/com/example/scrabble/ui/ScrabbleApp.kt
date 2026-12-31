@@ -46,6 +46,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -119,7 +121,7 @@ fun ScrabbleApp(viewModel: GameViewModel) {
     LaunchedEffect(dragController.isDragging) {
         while (dragController.isDragging) {
             if (!boardTransform.isAnimating && boardTransform.scale > 1.05f && dragController.isOverBoard) {
-                val bounds = boardTransform.gridBoundsInRoot
+                val bounds = boardTransform.activeViewportBounds
                 val pt = dragController.visualCenterInRoot
                 var dx = 0f
                 var dy = 0f
@@ -688,13 +690,15 @@ private fun PlayingScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .clipToBounds()
     ) {
+        // Top scoreboard header stays cleanly above the overflowing zoomed board
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp),
+                .zIndex(2f)
+                .background(MaterialTheme.colorScheme.background)
+                .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -767,18 +771,19 @@ private fun PlayingScreen(
             }
         }
 
+        // Full-height board play area — zoomed board overflows seamlessly above and below
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f)
-                .padding(horizontal = 4.dp),
+                .zIndex(0f),
             contentAlignment = Alignment.Center
         ) {
             ScrabbleBoard(
                 committedBoard = game.board,
-                boardColorStyle = state.settings.boardColorStyle,
                 draftPlacements = state.draftPlacements,
                 lastTurnPositions = game.lastTurnSummary?.placedPositions.orEmpty(),
+                boardColorStyle = state.settings.boardColorStyle,
                 dragController = dragController,
                 hasSelectedRackTile = state.selectedRackTileId != null,
                 onCellClick = { pos ->
@@ -804,14 +809,20 @@ private fun PlayingScreen(
             )
         }
 
-        Box(modifier = Modifier.padding(horizontal = 12.dp)) {
+        // Bottom controls stay cleanly above the overflowing zoomed board
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .zIndex(2f)
+                .background(MaterialTheme.colorScheme.background)
+                .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
             TurnFeedbackBanner(
                 activePreview = bannerPreview,
                 errorBannerMessage = bannerError
             )
-        }
 
-        Box(modifier = Modifier.padding(horizontal = 12.dp)) {
             TileRack(
                 rack = game.activePlayer.rack,
                 placedIds = placedIds,
@@ -841,9 +852,7 @@ private fun PlayingScreen(
                     viewModel.recallAllDraft()
                 }
             )
-        }
 
-        Box(modifier = Modifier.padding(horizontal = 12.dp)) {
             TurnActionBar(
                 activePreview = state.movePreview,
                 canSwap = game.canSwap,

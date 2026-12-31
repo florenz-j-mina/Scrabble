@@ -24,7 +24,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
@@ -48,6 +51,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
@@ -100,8 +104,6 @@ private fun resolveBoardPalette(
     scheme: ColorScheme,
     darkTheme: Boolean
 ): BoardPalette {
-    // Placed tiles use clearly higher luminance/contrast than every empty & premium square
-    // in both Light and Dark themes so TL/DW squares can never resemble placed tiles.
     val placedBg = if (darkTheme) {
         lerp(scheme.onSurface, scheme.surfaceBright, 0.24f)
     } else {
@@ -133,7 +135,6 @@ private fun resolveBoardPalette(
                 lastTurnAccent = scheme.tertiary
             )
         } else {
-            // Deepen pastel containers slightly so crisp white placed tiles pop clearly above them
             val shade = scheme.onSurface
             BoardPalette(
                 normalCell = lerp(scheme.surfaceContainerHigh, scheme.surfaceContainer, 0.45f),
@@ -219,9 +220,9 @@ fun ScrabbleBoard(
 
     val gridInnerPadding = 2.dp
     val gridInnerPaddingPx = with(density) { gridInnerPadding.toPx() }
-    val viewportClipShape = RoundedCornerShape(6.dp)
-    val fadeColor = scheme.background.copy(alpha = 0.68f)
-    val fadeThicknessPx = with(density) { 22.dp.toPx() }
+    val sideFadeColor = scheme.background.copy(alpha = 0.62f)
+    val sideFadeThicknessPx = with(density) { 20.dp.toPx() }
+    val verticalFadeColor = scheme.background
 
     val latestDraftMap by rememberUpdatedState(draftMap)
     val latestHasSelected by rememberUpdatedState(hasSelectedRackTile)
@@ -236,8 +237,6 @@ fun ScrabbleBoard(
 
     val draggingBoardOriginPos = (dragController.origin as? DragOrigin.FromBoard)?.position
 
-    // Read inside graphicsLayer lambda so pinch/auto-zoom smoothly fades point digits
-    // without recomposing all 225 board cells on every frame.
     val pointAlphaProvider = remember(transform) {
         {
             val t = ((transform.scale - 1.2f) / 0.35f).coerceIn(0f, 1f)
@@ -245,165 +244,169 @@ fun ScrabbleBoard(
         }
     }
 
-    // No outer grey frame — the 15x15 grid sits directly on the main screen background.
-    BoxWithConstraints(
+    // Full-height viewport between the score header and bottom banner/rack:
+    // clips horizontally at screen edges (with 4.dp inset) while letting the zoomed
+    // board overflow smoothly vertically beneath the header and above the rack.
+    Box(
         modifier = modifier
-            .fillMaxWidth()
-            .aspectRatio(1f)
-    ) {
-        val gridWidthDp = maxWidth
-        val gap = 2.5.dp
-        val cellTextSize = (gridWidthDp.value / 27.5f).coerceIn(10f, 15.5f).sp
-        val pointTextSize = (gridWidthDp.value / 68f).coerceIn(5f, 7f).sp
-        val bonusTextSize = (gridWidthDp.value / 50f).coerceIn(6f, 8.5f).sp
+            .fillMaxSize()
+            .padding(horizontal = 4.dp)
+            .onGloballyPositioned { coords ->
+                transform.visibleBoundsInRoot = coords.boundsInRoot()
+            }
+            .pointerInput(Unit) {
+                val touchSlop = viewConfiguration.touchSlop
+                val doubleTapTimeout = viewConfiguration.doubleTapTimeoutMillis
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val viewportOrigin = transform.visibleBoundsInRoot.topLeft
+                    val downRoot = viewportOrigin + down.position
+                    val downCell = transform.rootToCell(downRoot)
+                    val draftAtDown = downCell?.let { latestDraftMap[it] }
 
-        Box(
+                    var totalMove = 0f
+                    var isMultiTouch = false
+                    var isDraggingDraft = false
+                    var isPanning = false
+
+                    do {
+                        val event = awaitPointerEvent()
+                        val pressedChanges = event.changes.filter { it.pressed }
+                        if (pressedChanges.size >= 2) {
+                            if (!isMultiTouch) {
+                                isMultiTouch = true
+                                if (isDraggingDraft) {
+                                    isDraggingDraft = false
+                                    latestOnDragCancel()
+                                }
+                            }
+                            val zoom = event.calculateZoom()
+                            val pan = event.calculatePan()
+                            val viewportCentroid = event.calculateCentroid()
+                            val rootCentroid = viewportOrigin + viewportCentroid
+                            val localInGridCentroid = Offset(
+                                x = rootCentroid.x - transform.gridBoundsInRoot.left,
+                                y = rootCentroid.y - transform.gridBoundsInRoot.top
+                            )
+                            if (zoom != 1f || pan != Offset.Zero) {
+                                transform.zoomAround(localInGridCentroid, zoom, pan)
+                            }
+                            pressedChanges.forEach { it.consume() }
+                        } else if (pressedChanges.size == 1 && !isMultiTouch) {
+                            val change = pressedChanges.first()
+                            val delta = change.positionChange()
+                            totalMove += delta.getDistance()
+
+                            if (!isDraggingDraft && !isPanning && totalMove > touchSlop) {
+                                if (draftAtDown != null && downCell != null) {
+                                    isDraggingDraft = true
+                                    latestOnStartBoardDrag(
+                                        draftAtDown.tile,
+                                        downCell,
+                                        draftAtDown.assignedLetter,
+                                        viewportOrigin + change.position
+                                    )
+                                } else if (transform.scale > 1.01f) {
+                                    isPanning = true
+                                }
+                            }
+
+                            if (isDraggingDraft) {
+                                change.consume()
+                                latestOnDragMove(viewportOrigin + change.position)
+                            } else if (isPanning) {
+                                change.consume()
+                                transform.panBy(delta.x, delta.y)
+                            }
+                        }
+                    } while (event.changes.any { it.pressed })
+
+                    when {
+                        isDraggingDraft -> latestOnDragEnd()
+                        !isMultiTouch && !isPanning && totalMove <= touchSlop && downCell != null -> {
+                            val now = System.currentTimeMillis()
+                            val canDoubleTapZoom =
+                                !latestHasSelected && latestDraftMap[downCell] == null
+                            if (
+                                canDoubleTapZoom &&
+                                lastTapCell == downCell &&
+                                now - lastTapTime <= doubleTapTimeout
+                            ) {
+                                val localInGridTap = Offset(
+                                    x = downRoot.x - transform.gridBoundsInRoot.left,
+                                    y = downRoot.y - transform.gridBoundsInRoot.top
+                                )
+                                transform.toggleDoubleTapZoom(localInGridTap)
+                                lastTapTime = 0L
+                                lastTapCell = null
+                            } else {
+                                lastTapTime = now
+                                lastTapCell = downCell
+                                latestOnCellClick(downCell)
+                            }
+                        }
+                    }
+                }
+            }
+            .drawWithContent {
+                // Clip strictly on left/right so vertical zoom overflow flows smoothly into the empty space
+                clipRect(
+                    left = 0f,
+                    top = -10_000f,
+                    right = size.width,
+                    bottom = size.height + 10_000f
+                ) {
+                    this@drawWithContent.drawContent()
+                }
+                // Faint horizontal edge fades when panned horizontally while zoomed
+                val s = transform.scale
+                val gridW = transform.gridBoundsInRoot.width
+                val visibleW = size.width
+                if (s > 1.05f && gridW > 0f) {
+                    val maxX = ((gridW * s - visibleW) / 2f).coerceAtLeast(0f)
+                    val f = sideFadeThicknessPx
+                    if (maxX > 2f && transform.offsetX < maxX - 2f) {
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(sideFadeColor, Color.Transparent),
+                                startX = 0f,
+                                endX = f
+                            ),
+                            topLeft = Offset.Zero,
+                            size = Size(f, size.height)
+                        )
+                    }
+                    if (maxX > 2f && transform.offsetX > -maxX + 2f) {
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(Color.Transparent, sideFadeColor),
+                                startX = size.width - f,
+                                endX = size.width
+                            ),
+                            topLeft = Offset(size.width - f, 0f),
+                            size = Size(f, size.height)
+                        )
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center
+    ) {
+        // Unclipped square 15x15 grid centered in the play area
+        BoxWithConstraints(
             modifier = Modifier
-                .fillMaxSize()
-                .clip(viewportClipShape)
+                .fillMaxWidth()
+                .aspectRatio(1f)
                 .onGloballyPositioned { coords ->
                     transform.gridBoundsInRoot = coords.boundsInRoot()
                     transform.gridPaddingPx = gridInnerPaddingPx
                 }
-                .pointerInput(Unit) {
-                    val touchSlop = viewConfiguration.touchSlop
-                    val doubleTapTimeout = viewConfiguration.doubleTapTimeoutMillis
-                    awaitEachGesture {
-                        val down = awaitFirstDown(requireUnconsumed = false)
-                        val downRoot = transform.gridBoundsInRoot.topLeft + down.position
-                        val downCell = transform.rootToCell(downRoot)
-                        val draftAtDown = downCell?.let { latestDraftMap[it] }
-
-                        var totalMove = 0f
-                        var isMultiTouch = false
-                        var isDraggingDraft = false
-                        var isPanning = false
-
-                        do {
-                            val event = awaitPointerEvent()
-                            val pressedChanges = event.changes.filter { it.pressed }
-                            if (pressedChanges.size >= 2) {
-                                if (!isMultiTouch) {
-                                    isMultiTouch = true
-                                    if (isDraggingDraft) {
-                                        isDraggingDraft = false
-                                        latestOnDragCancel()
-                                    }
-                                }
-                                val zoom = event.calculateZoom()
-                                val pan = event.calculatePan()
-                                val centroid = event.calculateCentroid()
-                                if (zoom != 1f || pan != Offset.Zero) {
-                                    transform.zoomAround(centroid, zoom, pan)
-                                }
-                                pressedChanges.forEach { it.consume() }
-                            } else if (pressedChanges.size == 1 && !isMultiTouch) {
-                                val change = pressedChanges.first()
-                                val delta = change.positionChange()
-                                totalMove += delta.getDistance()
-
-                                if (!isDraggingDraft && !isPanning && totalMove > touchSlop) {
-                                    if (draftAtDown != null && downCell != null) {
-                                        isDraggingDraft = true
-                                        latestOnStartBoardDrag(
-                                            draftAtDown.tile,
-                                            downCell,
-                                            draftAtDown.assignedLetter,
-                                            transform.gridBoundsInRoot.topLeft + change.position
-                                        )
-                                    } else if (transform.scale > 1.01f) {
-                                        isPanning = true
-                                    }
-                                }
-
-                                if (isDraggingDraft) {
-                                    change.consume()
-                                    latestOnDragMove(transform.gridBoundsInRoot.topLeft + change.position)
-                                } else if (isPanning) {
-                                    change.consume()
-                                    transform.panBy(delta.x, delta.y)
-                                }
-                            }
-                        } while (event.changes.any { it.pressed })
-
-                        when {
-                            isDraggingDraft -> latestOnDragEnd()
-                            !isMultiTouch && !isPanning && totalMove <= touchSlop && downCell != null -> {
-                                val now = System.currentTimeMillis()
-                                val canDoubleTapZoom =
-                                    !latestHasSelected && latestDraftMap[downCell] == null
-                                if (
-                                    canDoubleTapZoom &&
-                                    lastTapCell == downCell &&
-                                    now - lastTapTime <= doubleTapTimeout
-                                ) {
-                                    transform.toggleDoubleTapZoom(down.position)
-                                    lastTapTime = 0L
-                                    lastTapCell = null
-                                } else {
-                                    lastTapTime = now
-                                    lastTapCell = downCell
-                                    latestOnCellClick(downCell)
-                                }
-                            }
-                        }
-                    }
-                }
-                .drawWithContent {
-                    drawContent()
-                    // Faint edge fades indicating more board extends past each scrolled edge (no blur)
-                    val s = transform.scale
-                    if (s > 1.05f) {
-                        val maxX = size.width * (s - 1f) / 2f
-                        val maxY = size.height * (s - 1f) / 2f
-                        val f = fadeThicknessPx
-                        if (transform.offsetX < maxX - 2f) {
-                            drawRect(
-                                brush = Brush.horizontalGradient(
-                                    colors = listOf(fadeColor, Color.Transparent),
-                                    startX = 0f,
-                                    endX = f
-                                ),
-                                topLeft = Offset.Zero,
-                                size = Size(f, size.height)
-                            )
-                        }
-                        if (transform.offsetX > -maxX + 2f) {
-                            drawRect(
-                                brush = Brush.horizontalGradient(
-                                    colors = listOf(Color.Transparent, fadeColor),
-                                    startX = size.width - f,
-                                    endX = size.width
-                                ),
-                                topLeft = Offset(size.width - f, 0f),
-                                size = Size(f, size.height)
-                            )
-                        }
-                        if (transform.offsetY < maxY - 2f) {
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(fadeColor, Color.Transparent),
-                                    startY = 0f,
-                                    endY = f
-                                ),
-                                topLeft = Offset.Zero,
-                                size = Size(size.width, f)
-                            )
-                        }
-                        if (transform.offsetY > -maxY + 2f) {
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(Color.Transparent, fadeColor),
-                                    startY = size.height - f,
-                                    endY = size.height
-                                ),
-                                topLeft = Offset(0f, size.height - f),
-                                size = Size(size.width, f)
-                            )
-                        }
-                    }
-                }
         ) {
+            val gridWidthDp = maxWidth
+            val gap = 2.5.dp
+            val cellTextSize = (gridWidthDp.value / 27.5f).coerceIn(10f, 15.5f).sp
+            val pointTextSize = (gridWidthDp.value / 68f).coerceIn(5f, 7f).sp
+            val bonusTextSize = (gridWidthDp.value / 50f).coerceIn(6f, 8.5f).sp
+
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -455,29 +458,57 @@ fun ScrabbleBoard(
                     }
                 }
             }
+        }
 
-            AnimatedVisibility(
-                visible = transform.scale > 1.05f && !dragController.isDragging,
-                enter = fadeIn() + scaleIn(initialScale = 0.85f),
-                exit = fadeOut() + scaleOut(targetScale = 0.85f),
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(6.dp)
-            ) {
-                Surface(
-                    onClick = { transform.reset() },
-                    color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.9f),
-                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-                    shape = RoundedCornerShape(999.dp),
-                    shadowElevation = 4.dp
-                ) {
-                    Text(
-                        text = "%.1f× · Reset".format(transform.scale),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+        // Smooth top background-colored gradient fade over overflowing board edges
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(42.dp)
+                .graphicsLayer { alpha = transform.topOverflowFadeAlpha() }
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(verticalFadeColor, verticalFadeColor.copy(alpha = 0f))
                     )
-                }
+                )
+        )
+
+        // Smooth bottom background-colored gradient fade over overflowing board edges
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(42.dp)
+                .graphicsLayer { alpha = transform.bottomOverflowFadeAlpha() }
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(verticalFadeColor.copy(alpha = 0f), verticalFadeColor)
+                    )
+                )
+        )
+
+        AnimatedVisibility(
+            visible = transform.scale > 1.05f && !dragController.isDragging,
+            enter = fadeIn() + scaleIn(initialScale = 0.85f),
+            exit = fadeOut() + scaleOut(targetScale = 0.85f),
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 6.dp, end = 6.dp)
+        ) {
+            Surface(
+                onClick = { transform.reset() },
+                color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.9f),
+                contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                shape = RoundedCornerShape(999.dp),
+                shadowElevation = 4.dp
+            ) {
+                Text(
+                    text = "%.1f× · Reset".format(transform.scale),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                )
             }
         }
     }
@@ -505,7 +536,6 @@ private fun BoardCell(
     val tileShape = RoundedCornerShape(5.dp)
     val shape = if (activeTile != null) tileShape else emptyShape
 
-    // Strictly bounded no-bounce spring so tiles never extend past their cell bounds
     var placedAnimReady by remember(activeTile?.tile?.id) { mutableStateOf(activeTile == null) }
     LaunchedEffect(activeTile?.tile?.id) {
         if (activeTile != null) placedAnimReady = true
@@ -535,7 +565,6 @@ private fun BoardCell(
         }
     }
 
-    // No border on placed tiles except the thin accent border on the last-played word
     val borderColor: Color = when {
         isHoveredDropTarget -> palette.draftTileBg
         isLastTurn && committed != null -> palette.lastTurnAccent
@@ -584,7 +613,6 @@ private fun BoardCell(
         if (activeTile != null) {
             val contentColor = if (isDraft) palette.draftTileFg else palette.placedTileFg
             val isBlank = activeTile.tile.isBlank
-            // Dead-center letter with no offset, no extra font padding, and trimmed line height
             Text(
                 text = activeTile.effectiveLetter?.toString() ?: "?",
                 style = TextStyle(
@@ -598,8 +626,19 @@ private fun BoardCell(
                     lineHeightStyle = CenteredLineHeightStyle
                 )
             )
-            if (!isBlank) {
-                // Hidden when zoomed out; fades in smoothly as the board zooms in
+            if (isBlank) {
+                // Subtle corner dot helps distinguish blank tiles alongside italics at any zoom level
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 2.5.dp, end = 2.5.dp)
+                        .size(3.5.dp)
+                        .background(
+                            color = contentColor.copy(alpha = 0.52f),
+                            shape = CircleShape
+                        )
+                )
+            } else {
                 Text(
                     text = activeTile.tile.points.toString(),
                     style = TextStyle(

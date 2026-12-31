@@ -307,15 +307,16 @@ private fun RackTileChip(
 ) {
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
+    val isEmptySlot = isPlaced || isBeingDragged
 
     val lift by animateDpAsState(
-        targetValue = if (isSelected && !isPlaced && !isBeingDragged) (-7).dp else 0.dp,
+        targetValue = if (isSelected && !isEmptySlot) (-7).dp else 0.dp,
         animationSpec = motion.fastSpatialSpec(),
         label = "tileLift"
     )
     val bgColor by animateColorAsState(
         targetValue = when {
-            isPlaced || isBeingDragged -> scheme.surfaceContainerLowest.copy(alpha = 0.45f)
+            isEmptySlot -> scheme.surfaceContainer.copy(alpha = 0.75f)
             isSelected -> scheme.primary
             else -> scheme.surfaceBright
         },
@@ -324,7 +325,7 @@ private fun RackTileChip(
     )
     val fgColor by animateColorAsState(
         targetValue = when {
-            isPlaced || isBeingDragged -> Color.Transparent
+            isEmptySlot -> Color.Transparent
             isSelected -> scheme.onPrimary
             else -> scheme.onSurface
         },
@@ -339,15 +340,15 @@ private fun RackTileChip(
         border = BorderStroke(
             width = if (isSelected) 2.dp else 1.dp,
             color = when {
-                isPlaced || isBeingDragged -> scheme.outlineVariant.copy(alpha = 0.3f)
+                isEmptySlot -> scheme.outlineVariant.copy(alpha = 0.58f)
                 isSelected -> scheme.onPrimary.copy(alpha = 0.35f)
                 else -> scheme.outlineVariant
             }
         ),
-        shadowElevation = if (isSelected) 6.dp else if (isPlaced || isBeingDragged) 0.dp else 2.dp,
+        shadowElevation = if (isSelected) 6.dp else if (isEmptySlot) 0.dp else 2.dp,
         modifier = modifier.offset(y = lift)
     ) {
-        if (!isPlaced && !isBeingDragged) {
+        if (!isEmptySlot) {
             Box(modifier = Modifier.fillMaxSize()) {
                 Text(
                     text = tile.letter?.toString() ?: "★",
