@@ -40,6 +40,7 @@ data class ScrabbleUiState(
     val isLoadingCatalog: Boolean = false,
     val catalogEntries: List<RemoteDictionaryEntry> = emptyList(),
     val catalogError: String? = null,
+    val savedDictionaryPaths: Set<String> = emptySet(),
     val downloadingEntryPath: String? = null,
     val browserError: String? = null,
     val game: GameState = ScrabbleEngine.newGame().copy(phase = TurnPhase.SETUP),
@@ -198,12 +199,15 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _uiState.update { it.copy(isLoadingCatalog = true, catalogError = null) }
             runCatching {
-                DictionaryCatalog.fetch()
-            }.onSuccess { entries ->
+                val entries = DictionaryCatalog.fetch()
+                val saved = AssetDictionaryLoader.getSavedRelativePaths(getApplication(), entries)
+                entries to saved
+            }.onSuccess { (entries, saved) ->
                 _uiState.update {
                     it.copy(
                         isLoadingCatalog = false,
                         catalogEntries = entries,
+                        savedDictionaryPaths = saved,
                         catalogError = null
                     )
                 }
@@ -263,6 +267,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         settings = updatedSettings,
                         wordCount = loaded.wordCount,
+                        savedDictionaryPaths = it.savedDictionaryPaths + entry.relativePath,
                         downloadingEntryPath = null,
                         showWordListBrowser = false,
                         browserError = null,
@@ -361,6 +366,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         isUpdatingWordList = false,
                         wordCount = loaded.wordCount,
+                        savedDictionaryPaths = it.savedDictionaryPaths +
+                            (custom?.relativePath ?: current.settings.wordList.relativePath),
                         wordListStatus = "$label updated"
                     )
                 }

@@ -222,7 +222,6 @@ fun ScrabbleBoard(
     val gridInnerPaddingPx = with(density) { gridInnerPadding.toPx() }
     val sideFadeColor = scheme.background.copy(alpha = 0.62f)
     val sideFadeThicknessPx = with(density) { 20.dp.toPx() }
-    val verticalFadeColor = scheme.background
 
     val latestDraftMap by rememberUpdatedState(draftMap)
     val latestHasSelected by rememberUpdatedState(hasSelectedRackTile)
@@ -457,58 +456,6 @@ fun ScrabbleBoard(
                         }
                     }
                 }
-            }
-        }
-
-        // Smooth top background-colored gradient fade over overflowing board edges
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .height(42.dp)
-                .graphicsLayer { alpha = transform.topOverflowFadeAlpha() }
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(verticalFadeColor, verticalFadeColor.copy(alpha = 0f))
-                    )
-                )
-        )
-
-        // Smooth bottom background-colored gradient fade over overflowing board edges
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(42.dp)
-                .graphicsLayer { alpha = transform.bottomOverflowFadeAlpha() }
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(verticalFadeColor.copy(alpha = 0f), verticalFadeColor)
-                    )
-                )
-        )
-
-        AnimatedVisibility(
-            visible = transform.scale > 1.05f && !dragController.isDragging,
-            enter = fadeIn() + scaleIn(initialScale = 0.85f),
-            exit = fadeOut() + scaleOut(targetScale = 0.85f),
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 6.dp, end = 6.dp)
-        ) {
-            Surface(
-                onClick = { transform.reset() },
-                color = MaterialTheme.colorScheme.inverseSurface.copy(alpha = 0.9f),
-                contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-                shape = RoundedCornerShape(999.dp),
-                shadowElevation = 4.dp
-            ) {
-                Text(
-                    text = "%.1f× · Reset".format(transform.scale),
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                )
             }
         }
     }

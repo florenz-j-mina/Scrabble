@@ -170,4 +170,23 @@ object AssetDictionaryLoader {
                     if (cursor.moveToFirst()) cursor.getString(0) else null
                 }
         }.getOrNull()
+
+    suspend fun getSavedRelativePaths(
+        context: Context,
+        entries: List<RemoteDictionaryEntry>
+    ): Set<String> = withContext(Dispatchers.IO) {
+        buildSet {
+            for (entry in entries) {
+                val bundledOpt = WordListOption.fromRelativePath(entry.relativePath)
+                val file = if (bundledOpt != null) {
+                    bundledCacheFile(context, bundledOpt)
+                } else {
+                    remoteCacheFile(context, entry.relativePath)
+                }
+                if (file.exists() && file.length() > 0L) {
+                    add(entry.relativePath)
+                }
+            }
+        }
+    }
 }

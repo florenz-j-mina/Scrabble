@@ -1,5 +1,12 @@
 package com.example.scrabble.ui
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -272,9 +279,17 @@ fun SettingsMenuCard(
     }
 }
 
+private val PINNED_ENGLISH_PATHS = listOf(
+    "english/csw24.txt",
+    "english/nwl2023.txt",
+    "english/ospd5.txt",
+    "english/words-with-friends.txt"
+)
+
 @Composable
 fun WordListBrowserCard(
     entries: List<RemoteDictionaryEntry>,
+    savedPaths: Set<String>,
     isLoadingCatalog: Boolean,
     catalogError: String?,
     downloadingEntryPath: String?,
@@ -288,22 +303,36 @@ fun WordListBrowserCard(
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var englishOnly by remember { mutableStateOf(true) }
+    val listState = rememberLazyListState()
 
     val filtered = remember(entries, searchQuery, englishOnly) {
         val q = searchQuery.trim().lowercase()
-        entries.filter { entry ->
+        val matches = entries.filter { entry ->
             if (englishOnly && !entry.isEnglish) return@filter false
             if (q.isEmpty()) return@filter true
             entry.name.lowercase().contains(q) ||
                 entry.fileName.lowercase().contains(q) ||
                 entry.language.lowercase().contains(q)
         }
+        if (englishOnly) {
+            matches.sortedBy { entry ->
+                val pinIndex = PINNED_ENGLISH_PATHS.indexOf(entry.relativePath)
+                if (pinIndex >= 0) pinIndex else Int.MAX_VALUE
+            }
+        } else {
+            matches
+        }
     }
 
     val isBusy = downloadingEntryPath != null || isImportingLocal
+    val cardBg = MaterialTheme.colorScheme.surfaceContainerHigh
+    val bottomFadeAlpha by animateFloatAsState(
+        targetValue = if (listState.canScrollForward) 1f else 0f,
+        label = "browserBottomFade"
+    )
 
     Surface(
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        color = cardBg,
         shape = MaterialTheme.shapes.extraLarge,
         tonalElevation = 6.dp,
         shadowElevation = 20.dp,
@@ -429,8 +458,28 @@ fun WordListBrowserCard(
                     }
                     else -> {
                         LazyColumn(
+                            state = listState,
                             verticalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .drawWithContent {
+                                    drawContent()
+                                    if (bottomFadeAlpha > 0.01f) {
+                                        val fadeHeight = 28.dp.toPx()
+                                        drawRect(
+                                            brush = Brush.verticalGradient(
+                                                colors = listOf(
+                                                    Color.Transparent,
+                                                    cardBg.copy(alpha = bottomFadeAlpha)
+                                                ),
+                                                startY = size.height - fadeHeight,
+                                                endY = size.height
+                                            ),
+                                            topLeft = Offset(0f, size.height - fadeHeight),
+                                            size = Size(size.width, fadeHeight)
+                                        )
+                                    }
+                                }
                         ) {
                             items(
                                 items = filtered,
@@ -438,6 +487,8 @@ fun WordListBrowserCard(
                             ) { entry ->
                                 val isActive = activeRelativePath == entry.relativePath
                                 val isDownloading = downloadingEntryPath == entry.relativePath
+                                val isDownloaded = entry.relativePath in savedPaths
+                                val isBundled = WordListOption.fromRelativePath(entry.relativePath) != null
                                 val meta = if (englishOnly) {
                                     "${entry.fileName} · %,d words".format(entry.wordCount)
                                 } else {
@@ -487,6 +538,29 @@ fun WordListBrowserCard(
                                             isActive -> Icon(
                                                 imageVector = ScrabbleIcons.Check,
                                                 contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            isDownloaded -> Surface(
+                                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+                                                contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                shape = RoundedCornerShape(999.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Saved",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Medium,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                            isBundled -> Text(
+                                                text = "Bundled",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f)
+                                            )
+                                            else -> Icon(
+                                                imageVector = ScrabbleIcons.Download,
+                                                contentDescription = "Download",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.68f),
                                                 modifier = Modifier.size(18.dp)
                                             )
                                         }

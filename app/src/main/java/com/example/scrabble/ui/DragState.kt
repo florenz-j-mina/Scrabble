@@ -51,14 +51,14 @@ class BoardTransformState {
         if (scale <= 1.02f || gridBoundsInRoot.isEmpty || activeViewportBounds.isEmpty) return 0f
         val scaledTop = gridBoundsInRoot.center.y + offsetY - (gridBoundsInRoot.height * scale / 2f)
         val overlap = activeViewportBounds.top - scaledTop
-        return ((overlap + 28f) / 56f).coerceIn(0f, 1f)
+        return ((overlap + 8f) / 36f).coerceIn(0f, 1f)
     }
 
     fun bottomOverflowFadeAlpha(): Float {
         if (scale <= 1.02f || gridBoundsInRoot.isEmpty || activeViewportBounds.isEmpty) return 0f
         val scaledBottom = gridBoundsInRoot.center.y + offsetY + (gridBoundsInRoot.height * scale / 2f)
         val overlap = scaledBottom - activeViewportBounds.bottom
-        return ((overlap + 28f) / 56f).coerceIn(0f, 1f)
+        return ((overlap + 8f) / 36f).coerceIn(0f, 1f)
     }
 
     fun capturePreDragTransform() {

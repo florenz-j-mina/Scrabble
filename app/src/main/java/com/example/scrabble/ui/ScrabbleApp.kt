@@ -1,5 +1,8 @@
 package com.example.scrabble.ui
 
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.rememberLauncherForActivityResult
 import android.app.Activity
@@ -343,6 +346,7 @@ fun ScrabbleApp(viewModel: GameViewModel) {
                 ?: state.settings.wordList.relativePath
             WordListBrowserCard(
                 entries = state.catalogEntries,
+                savedPaths = state.savedDictionaryPaths,
                 isLoadingCatalog = state.isLoadingCatalog,
                 catalogError = state.catalogError,
                 downloadingEntryPath = state.downloadingEntryPath,
@@ -838,12 +842,14 @@ private fun PlayingScreen(
             }
         }
 
-        // Full-height board play area — zoomed board overflows seamlessly above and below
+        val boardTransform = dragController.boardTransform
+        val backgroundFadeColor = MaterialTheme.colorScheme.background
+
+        // Full-height board play area — fades and reset chip live on outer layers above the board
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
-                .zIndex(0f),
+                .weight(1f),
             contentAlignment = Alignment.Center
         ) {
             ScrabbleBoard(
@@ -872,8 +878,65 @@ private fun PlayingScreen(
                 },
                 onDragMove = onDragMove,
                 onDragEnd = onDragEnd,
-                onDragCancel = onDragCancel
+                onDragCancel = onDragCancel,
+                modifier = Modifier.zIndex(0f)
             )
+
+            // Outer top fade just below the score header
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .fillMaxWidth()
+                    .height(28.dp)
+                    .zIndex(1f)
+                    .graphicsLayer { alpha = boardTransform.topOverflowFadeAlpha() }
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(backgroundFadeColor, backgroundFadeColor.copy(alpha = 0f))
+                        )
+                    )
+            )
+
+            // Outer bottom fade just above the banner / tile rack
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .height(28.dp)
+                    .zIndex(1f)
+                    .graphicsLayer { alpha = boardTransform.bottomOverflowFadeAlpha() }
+                    .background(
+                        Brush.verticalGradient(
+                            colors = listOf(backgroundFadeColor.copy(alpha = 0f), backgroundFadeColor)
+                        )
+                    )
+            )
+
+            // Reset chip layered strictly ABOVE the edge fades so it is never dimmed or washed out
+            androidx.compose.animation.AnimatedVisibility(
+                visible = boardTransform.scale > 1.05f && !dragController.isDragging,
+                enter = fadeIn() + scaleIn(initialScale = 0.85f),
+                exit = fadeOut() + scaleOut(targetScale = 0.85f),
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 8.dp, end = 10.dp)
+                    .zIndex(2f)
+            ) {
+                Surface(
+                    onClick = { boardTransform.reset() },
+                    color = MaterialTheme.colorScheme.inverseSurface,
+                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                    shape = RoundedCornerShape(999.dp),
+                    shadowElevation = 6.dp
+                ) {
+                    Text(
+                        text = "%.1f× · Reset".format(boardTransform.scale),
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
+            }
         }
 
         // Bottom controls stay cleanly above the overflowing zoomed board
