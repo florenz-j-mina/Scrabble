@@ -29,6 +29,8 @@ data class ScrabbleUiState(
     val dictionaryError: String? = null,
     val settings: AppSettings = AppSettings(),
     val wordCount: Int = 0,
+    val isUpdatingWordList: Boolean = false,
+    val wordListStatus: String? = null,
     val game: GameState = ScrabbleEngine.newGame().copy(phase = TurnPhase.SETUP),
     val draftPlacements: List<PlacedTile> = emptyList(),
     val selectedRackTileId: Int? = null,
@@ -87,7 +89,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         isLoadingDictionary = false,
                         settings = settings,
-                        dictionaryError = err.message ?: "Could not load enable1.txt"
+                        dictionaryError = err.message ?: "Could not load ${settings.wordList.assetFile}"
                     )
                 }
             }
@@ -95,8 +97,11 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectWordList(option: WordListOption) {
-        // Word list can only be changed before a game starts
-        if (_uiState.value.game.phase != TurnPhase.SETUP) return
+        val current = _uiState.value
+        if (current.game.phase != TurnPhase.SETUP) return
+        if (current.isUpdatingWordList) return
+        if (current.settings.wordList == option) return
+
         viewModelScope.launch {
             val app = getApplication<Application>()
             val updatedSettings = _uiState.value.settings.copy(wordList = option)
@@ -105,11 +110,62 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             }.onSuccess { loaded ->
                 dictionary = loaded
                 SettingsStore.save(app, updatedSettings)
-                _uiState.update { it.copy(settings = updatedSettings, wordCount = loaded.wordCount) }
+                _uiState.update {
+                    it.copy(
+                        settings = updatedSettings,
+                        wordCount = loaded.wordCount,
+                        wordListStatus = null
+                    )
+                }
             }.onFailure { err ->
-                _uiState.update { it.copy(errorBannerMessage = err.message ?: "Failed to load word list") }
+                _uiState.update {
+                    it.copy(
+                        wordListStatus = err.message ?: "Could not load ${option.label}"
+                    )
+                }
             }
         }
+    }
+
+    fun updateSelectedWordList() {
+        val current = _uiState.value
+        if (current.game.phase != TurnPhase.SETUP) return
+        if (current.isUpdatingWordList) return
+        val option = current.settings.wordList
+
+        viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isUpdatingWordList = true,
+                    wordListStatus = "Updating ${option.label}…"
+                )
+            }
+            runCatching {
+                AssetDictionaryLoader.updateFromNetwork(getApplication(), option)
+            }.onSuccess { loaded ->
+                if (_uiState.value.game.phase == TurnPhase.SETUP) dictionary = loaded
+                _uiState.update {
+                    it.copy(
+                        isUpdatingWordList = false,
+                        wordCount = loaded.wordCount,
+                        wordListStatus = "${option.label} updated"
+                    )
+                }
+            }.onFailure {
+                _uiState.update {
+                    it.copy(
+                        isUpdatingWordList = false,
+                        wordListStatus = "Update failed · using saved list"
+                    )
+                }
+            }
+        }
+    }
+
+    fun setBoardColorStyle(style: BoardColorStyle) {
+        val updated = _uiState.value.settings.copy(boardColorStyle = style)
+        _uiState.update { it.copy(settings = updated) }
+        viewModelScope.launch { SettingsStore.save(getApplication(), updated) }
     }
 
     fun setHapticsEnabled(enabled: Boolean) {
@@ -124,18 +180,17 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { SettingsStore.save(getApplication(), updated) }
     }
 
-    fun setBoardColorStyle(style: BoardColorStyle) {
-        val updated = _uiState.value.settings.copy(boardColorStyle = style)
-        _uiState.update { it.copy(settings = updated) }
-        viewModelScope.launch { SettingsStore.save(getApplication(), updated) }
-    }
-
     fun openSettingsMenu() {
         _uiState.update { it.copy(showSettingsMenu = true) }
     }
 
     fun closeSettingsMenu() {
-        _uiState.update { it.copy(showSettingsMenu = false) }
+        _uiState.update {
+            it.copy(
+                showSettingsMenu = false,
+                wordListStatus = if (it.isUpdatingWordList) it.wordListStatus else null
+            )
+        }
     }
 
     fun requestExitDialog(show: Boolean) {
@@ -162,6 +217,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 swapSelectionIds = emptySet(),
                 showNewGameConfirm = false,
                 showExitConfirm = false,
+                wordListStatus = null,
                 errorBannerMessage = null
             )
         }
@@ -320,7 +376,6 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // Only expose Valid score previews while dragging — errors appear only after drop.
         val preview = ScrabbleEngine.previewMove(state.game, transientDraft, dict)
         _uiState.update { it.copy(hoverPreview = preview as? MoveResult.Valid) }
     }
@@ -600,6 +655,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 hoverPreview = null,
                 showSettingsMenu = false,
                 showNewGameConfirm = false,
+                wordListStatus = null,
                 errorBannerMessage = null
             )
         }

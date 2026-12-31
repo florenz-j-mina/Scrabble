@@ -270,10 +270,16 @@ fun ScrabbleApp(viewModel: GameViewModel) {
                 settings = state.settings,
                 wordCount = state.wordCount,
                 canChangeWordList = state.game.phase == TurnPhase.SETUP,
+                isUpdatingWordList = state.isUpdatingWordList,
+                wordListStatus = state.wordListStatus,
                 canStartNewGame = state.game.phase != TurnPhase.SETUP,
                 onSelectWordList = { option ->
                     haptics.tap()
                     viewModel.selectWordList(option)
+                },
+                onUpdateWordList = {
+                    haptics.tap()
+                    viewModel.updateSelectedWordList()
                 },
                 onSelectBoardColorStyle = { style ->
                     haptics.tap()

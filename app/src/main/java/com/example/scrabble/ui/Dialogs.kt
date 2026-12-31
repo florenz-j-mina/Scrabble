@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -15,6 +16,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -40,8 +42,11 @@ fun SettingsMenuCard(
     settings: AppSettings,
     wordCount: Int,
     canChangeWordList: Boolean,
+    isUpdatingWordList: Boolean,
+    wordListStatus: String?,
     canStartNewGame: Boolean,
     onSelectWordList: (WordListOption) -> Unit,
+    onUpdateWordList: () -> Unit,
     onSelectBoardColorStyle: (BoardColorStyle) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
     onToggleDynamicColor: (Boolean) -> Unit,
@@ -94,13 +99,52 @@ fun SettingsMenuCard(
                     )
                 }
 
-                WordListOption.entries.forEach { option ->
-                    SettingsChoiceRow(
-                        label = option.label,
-                        selected = settings.wordList == option,
-                        enabled = canChangeWordList,
-                        onClick = { onSelectWordList(option) }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    WordListOption.entries.forEach { option ->
+                        SettingsChoiceRow(
+                            label = option.label,
+                            selected = settings.wordList == option,
+                            enabled = canChangeWordList && !isUpdatingWordList,
+                            onClick = { onSelectWordList(option) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = wordListStatus.orEmpty(),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
                     )
+                    Spacer(modifier = Modifier.size(8.dp))
+                    OutlinedButton(
+                        onClick = onUpdateWordList,
+                        enabled = canChangeWordList && !isUpdatingWordList,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                    ) {
+                        if (isUpdatingWordList) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                        }
+                        Text(
+                            text = if (isUpdatingWordList) "Updating" else "Update",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
                 }
             }
 
