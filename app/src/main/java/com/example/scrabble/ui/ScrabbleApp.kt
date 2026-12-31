@@ -7,8 +7,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.activity.compose.rememberLauncherForActivityResult
 import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -102,16 +100,8 @@ fun ScrabbleApp(viewModel: GameViewModel) {
     val floatingHalfPx = with(density) { 24.dp.toPx() }
     val edgePanMarginPx = with(density) { 38.dp.toPx() }
 
-    val localFileLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            viewModel.importLocalWordList(uri)
-        }
-    }
-
     val overlayOpen = state.showSettingsMenu ||
-        state.showWordListBrowser ||
+        state.definitionDialog != null ||
         state.pendingBlankPosition != null ||
         state.showSwapSheet ||
         state.showPassConfirm ||
@@ -132,11 +122,7 @@ fun ScrabbleApp(viewModel: GameViewModel) {
             state.showSwapSheet -> viewModel.closeSwapSheet()
             state.showPassConfirm -> viewModel.requestPassDialog(false)
             state.showNewGameConfirm -> viewModel.requestNewGameDialog(false)
-            state.showWordListBrowser -> {
-                if (state.downloadingEntryPath == null && !state.isUpdatingWordList) {
-                    viewModel.closeWordListBrowser()
-                }
-            }
+            state.definitionDialog != null -> viewModel.dismissDefinitionDialog()
             state.showSettingsMenu -> viewModel.closeSettingsMenu()
             else -> viewModel.requestExitDialog(true)
         }
@@ -279,11 +265,7 @@ fun ScrabbleApp(viewModel: GameViewModel) {
                             state.showSwapSheet -> viewModel.closeSwapSheet()
                             state.showPassConfirm -> viewModel.requestPassDialog(false)
                             state.showNewGameConfirm -> viewModel.requestNewGameDialog(false)
-                            state.showWordListBrowser -> {
-                                if (state.downloadingEntryPath == null && !state.isUpdatingWordList) {
-                                    viewModel.closeWordListBrowser()
-                                }
-                            }
+                            state.definitionDialog != null -> viewModel.dismissDefinitionDialog()
                             state.showSettingsMenu -> viewModel.closeSettingsMenu()
                         }
                     }
@@ -308,7 +290,7 @@ fun ScrabbleApp(viewModel: GameViewModel) {
         }
 
         AnimatedVisibility(
-            visible = state.showSettingsMenu && !state.showWordListBrowser,
+            visible = state.showSettingsMenu,
             enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec(), initialScale = 0.92f),
             exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.94f),
             modifier = Modifier.align(Alignment.Center)
@@ -317,24 +299,10 @@ fun ScrabbleApp(viewModel: GameViewModel) {
                 settings = state.settings,
                 wordCount = state.wordCount,
                 canChangeWordList = state.game.phase == TurnPhase.SETUP,
-                isUpdatingWordList = state.isUpdatingWordList,
-                wordListStatus = state.wordListStatus,
                 canStartNewGame = state.game.phase != TurnPhase.SETUP,
                 onSelectWordList = { option ->
                     haptics.tap()
                     viewModel.selectWordList(option)
-                },
-                onOpenBrowse = {
-                    haptics.tap()
-                    viewModel.openWordListBrowser()
-                },
-                onUpdateWordList = {
-                    haptics.tap()
-                    if (state.settings.isLocalCustomActive) {
-                        localFileLauncher.launch(arrayOf("text/plain", "*/*"))
-                    } else {
-                        viewModel.updateSelectedWordList()
-                    }
                 },
                 onSelectBoardColorStyle = { style ->
                     haptics.tap()
@@ -360,36 +328,17 @@ fun ScrabbleApp(viewModel: GameViewModel) {
         }
 
         AnimatedVisibility(
-            visible = state.showWordListBrowser,
-            enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec(), initialScale = 0.94f),
-            exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.95f),
+            visible = state.definitionDialog != null,
+            enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec(), initialScale = 0.92f),
+            exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.94f),
             modifier = Modifier.align(Alignment.Center)
         ) {
-            val activeRelPath = state.settings.customWordList?.relativePath
-                ?: state.settings.wordList.relativePath
-            WordListBrowserCard(
-                entries = state.catalogEntries,
-                savedPaths = state.savedDictionaryPaths,
-                isLoadingCatalog = state.isLoadingCatalog,
-                catalogError = state.catalogError,
-                downloadingEntryPath = state.downloadingEntryPath,
-                browserError = state.browserError,
-                activeRelativePath = if (state.settings.isLocalCustomActive) null else activeRelPath,
-                isImportingLocal = state.isUpdatingWordList,
-                onRetryCatalog = viewModel::fetchCatalog,
-                onSelectEntry = { entry ->
-                    haptics.tap()
-                    viewModel.downloadAndActivateEntry(entry)
-                },
-                onImportLocalFile = {
-                    haptics.tap()
-                    localFileLauncher.launch(arrayOf("text/plain", "*/*"))
-                },
-                onDismiss = {
-                    haptics.tap()
-                    viewModel.closeWordListBrowser()
-                }
-            )
+            state.definitionDialog?.let { defState ->
+                WordDefinitionCard(
+                    state = defState,
+                    onDismiss = viewModel::dismissDefinitionDialog
+                )
+            }
         }
 
         AnimatedVisibility(
@@ -831,10 +780,15 @@ private fun PlayingScreen(
             topChromePadding = topChromeDp,
             bottomChromePadding = bottomChromeDp,
             onCellClick = { pos ->
-                val before = state.draftPlacements.size
-                viewModel.onBoardCellClick(pos)
-                if (before != state.draftPlacements.size || state.selectedRackTileId != null) {
-                    haptics.place()
+                if (pos in game.board && state.selectedRackTileId == null) {
+                    haptics.tap()
+                    viewModel.inspectCommittedTile(pos)
+                } else {
+                    val before = state.draftPlacements.size
+                    viewModel.onBoardCellClick(pos)
+                    if (before != state.draftPlacements.size || state.selectedRackTileId != null) {
+                        haptics.place()
+                    }
                 }
             },
             onStartBoardDrag = { tile, pos, assignedLetter, rootPos ->

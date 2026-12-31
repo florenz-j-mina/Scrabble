@@ -232,6 +232,7 @@ fun ScrabbleBoard(
     val sideFadeThicknessPx = with(density) { 20.dp.toPx() }
 
     val latestDraftMap by rememberUpdatedState(draftMap)
+    val latestCommittedBoard by rememberUpdatedState(committedBoard)
     val latestHasSelected by rememberUpdatedState(hasSelectedRackTile)
     val latestOnCellClick by rememberUpdatedState(onCellClick)
     val latestOnStartBoardDrag by rememberUpdatedState(onStartBoardDrag)
@@ -343,7 +344,9 @@ fun ScrabbleBoard(
                         !isMultiTouch && !isPanning && totalMove <= touchSlop && downCell != null -> {
                             val now = System.currentTimeMillis()
                             val canDoubleTapZoom =
-                                !latestHasSelected && latestDraftMap[downCell] == null
+                                !latestHasSelected &&
+                                    latestDraftMap[downCell] == null &&
+                                    latestCommittedBoard[downCell] == null
                             if (
                                 canDoubleTapZoom &&
                                 lastTapCell == downCell &&
