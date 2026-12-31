@@ -31,6 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.scrabble.data.AppSettings
+import com.example.scrabble.data.BoardColorStyle
 import com.example.scrabble.data.WordListOption
 import com.example.scrabble.game.Tile
 
@@ -41,6 +42,7 @@ fun SettingsMenuCard(
     canChangeWordList: Boolean,
     canStartNewGame: Boolean,
     onSelectWordList: (WordListOption) -> Unit,
+    onSelectBoardColorStyle: (BoardColorStyle) -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
     onToggleDynamicColor: (Boolean) -> Unit,
     onNewGame: () -> Unit,
@@ -93,12 +95,36 @@ fun SettingsMenuCard(
                 }
 
                 WordListOption.entries.forEach { option ->
-                    WordListChoiceRow(
+                    SettingsChoiceRow(
                         label = option.label,
                         selected = settings.wordList == option,
                         enabled = canChangeWordList,
                         onClick = { onSelectWordList(option) }
                     )
+                }
+            }
+
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Board colors",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    BoardColorStyle.entries.forEach { style ->
+                        SettingsChoiceRow(
+                            label = style.label,
+                            selected = settings.boardColorStyle == style,
+                            enabled = true,
+                            onClick = { onSelectBoardColorStyle(style) },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
 
@@ -135,11 +161,12 @@ fun SettingsMenuCard(
 }
 
 @Composable
-private fun WordListChoiceRow(
+private fun SettingsChoiceRow(
     label: String,
     selected: Boolean,
     enabled: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
     val contentAlpha = if (enabled) 1f else 0.55f
@@ -149,7 +176,7 @@ private fun WordListChoiceRow(
         contentColor = if (selected) scheme.onPrimaryContainer.copy(alpha = contentAlpha)
         else scheme.onSurface.copy(alpha = contentAlpha),
         shape = RoundedCornerShape(14.dp),
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clickable(enabled = enabled, onClick = onClick)
     ) {

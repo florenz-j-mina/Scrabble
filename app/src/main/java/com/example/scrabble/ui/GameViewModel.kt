@@ -5,6 +5,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.scrabble.data.AppSettings
 import com.example.scrabble.data.AssetDictionaryLoader
+import com.example.scrabble.data.BoardColorStyle
 import com.example.scrabble.data.GameStorage
 import com.example.scrabble.data.SavedGameData
 import com.example.scrabble.data.SettingsStore
@@ -119,6 +120,12 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setDynamicColor(enabled: Boolean) {
         val updated = _uiState.value.settings.copy(dynamicColor = enabled)
+        _uiState.update { it.copy(settings = updated) }
+        viewModelScope.launch { SettingsStore.save(getApplication(), updated) }
+    }
+
+    fun setBoardColorStyle(style: BoardColorStyle) {
+        val updated = _uiState.value.settings.copy(boardColorStyle = style)
         _uiState.update { it.copy(settings = updated) }
         viewModelScope.launch { SettingsStore.save(getApplication(), updated) }
     }

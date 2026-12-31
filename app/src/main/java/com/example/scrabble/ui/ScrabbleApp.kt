@@ -273,6 +273,10 @@ fun ScrabbleApp(viewModel: GameViewModel) {
                     haptics.tap()
                     viewModel.selectWordList(option)
                 },
+                onSelectBoardColorStyle = { style ->
+                    haptics.tap()
+                    viewModel.setBoardColorStyle(style)
+                },
                 onToggleHaptics = { enabled ->
                     viewModel.setHapticsEnabled(enabled)
                     if (enabled) haptics.tap()
@@ -769,6 +773,7 @@ private fun PlayingScreen(
         ) {
             ScrabbleBoard(
                 committedBoard = game.board,
+                boardColorStyle = state.settings.boardColorStyle,
                 draftPlacements = state.draftPlacements,
                 lastTurnPositions = game.lastTurnSummary?.placedPositions.orEmpty(),
                 dragController = dragController,
