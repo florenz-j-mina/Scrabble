@@ -109,16 +109,37 @@ fun SettingsMenuCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "Word list",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = if (canChangeWordList) "%,d words".format(wordCount) else "Locked during game",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Word list",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (canChangeWordList) "%,d words".format(wordCount) else "Locked during game",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.size(8.dp))
+                    OutlinedButton(
+                        onClick = onUpdateWordList,
+                        enabled = canChangeWordList && !isUpdatingWordList,
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        if (isUpdatingWordList) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.size(6.dp))
+                        }
+                        Text(
+                            text = if (isUpdatingWordList) "Updating" else "Update",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    }
                 }
 
                 // Bundled one-tap options + Browse…
@@ -189,37 +210,14 @@ fun SettingsMenuCard(
                     }
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
+                if (!wordListStatus.isNullOrBlank()) {
                     Text(
-                        text = wordListStatus.orEmpty(),
-                        style = MaterialTheme.typography.labelMedium,
+                        text = wordListStatus,
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.size(8.dp))
-                    OutlinedButton(
-                        onClick = onUpdateWordList,
-                        enabled = canChangeWordList && !isUpdatingWordList,
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
-                    ) {
-                        if (isUpdatingWordList) {
-                            CircularProgressIndicator(
-                                strokeWidth = 2.dp,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.size(6.dp))
-                        }
-                        Text(
-                            text = if (isUpdatingWordList) "Updating" else "Update",
-                            style = MaterialTheme.typography.labelLarge
-                        )
-                    }
                 }
             }
 

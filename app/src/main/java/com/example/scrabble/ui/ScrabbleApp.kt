@@ -1,5 +1,7 @@
 package com.example.scrabble.ui
 
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -140,7 +142,7 @@ fun ScrabbleApp(viewModel: GameViewModel) {
     LaunchedEffect(dragController.isDragging) {
         while (dragController.isDragging) {
             if (!boardTransform.isAnimating && boardTransform.scale > 1.05f && dragController.isOverBoard) {
-                val bounds = boardTransform.activeViewportBounds
+                val bounds = boardTransform.safeViewportBounds
                 val pt = dragController.visualCenterInRoot
                 var dx = 0f
                 var dy = 0f
@@ -758,17 +760,102 @@ private fun PlayingScreen(
         dragController.clear()
     }
 
-    Column(
+    val boardTransform = dragController.boardTransform
+    val bgColor = MaterialTheme.colorScheme.background
+    val density = LocalDensity.current
+
+    val defaultTopChromePx = with(density) { 60.dp.roundToPx() }
+    val defaultBottomChromePx = with(density) { 142.dp.roundToPx() }
+    var topChromePx by remember { mutableStateOf(defaultTopChromePx) }
+    var bottomChromePx by remember { mutableStateOf(defaultBottomChromePx) }
+
+    val topChromeDp = with(density) { topChromePx.toDp() }
+    val bottomChromeDp = with(density) { bottomChromePx.toDp() }
+
+    LaunchedEffect(topChromePx, bottomChromePx) {
+        boardTransform.topChromePx = topChromePx.toFloat()
+        boardTransform.bottomChromePx = bottomChromePx.toFloat()
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .clipToBounds()
     ) {
-        // Top scoreboard header stays cleanly above the overflowing zoomed board
+        // Base layer: full-screen zoomable board flowing behind the floating header & bottom controls
+        ScrabbleBoard(
+            committedBoard = game.board,
+            draftPlacements = state.draftPlacements,
+            lastTurnPositions = game.lastTurnSummary?.placedPositions.orEmpty(),
+            boardColorStyle = state.settings.boardColorStyle,
+            dragController = dragController,
+            hasSelectedRackTile = state.selectedRackTileId != null,
+            topChromePadding = topChromeDp,
+            bottomChromePadding = bottomChromeDp,
+            onCellClick = { pos ->
+                val before = state.draftPlacements.size
+                viewModel.onBoardCellClick(pos)
+                if (before != state.draftPlacements.size || state.selectedRackTileId != null) {
+                    haptics.place()
+                }
+            },
+            onStartBoardDrag = { tile, pos, assignedLetter, rootPos ->
+                haptics.tap()
+                dragController.start(
+                    tile = tile,
+                    origin = DragOrigin.FromBoard(pos, assignedLetter),
+                    rootPos = rootPos,
+                    boardLiftPx = boardLiftPx
+                )
+                viewModel.updateHoverPreview(tile, dragController.origin, dragController.hoveredBoardCell)
+            },
+            onDragMove = onDragMove,
+            onDragEnd = onDragEnd,
+            onDragCancel = onDragCancel,
+            modifier = Modifier.zIndex(0f)
+        )
+
+        // Smooth top background gradient fade directly under the floating score header when zoomed
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .height(topChromeDp + 34.dp)
+                .zIndex(1f)
+                .graphicsLayer { alpha = boardTransform.topOverflowFadeAlpha() }
+                .background(
+                    Brush.verticalGradient(
+                        0f to bgColor,
+                        0.64f to bgColor.copy(alpha = 0.94f),
+                        1f to Color.Transparent
+                    )
+                )
+        )
+
+        // Smooth bottom background gradient fade directly under the floating rack & action bar when zoomed
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(bottomChromeDp + 34.dp)
+                .zIndex(1f)
+                .graphicsLayer { alpha = boardTransform.bottomOverflowFadeAlpha() }
+                .background(
+                    Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        0.32f to bgColor.copy(alpha = 0.94f),
+                        1f to bgColor
+                    )
+                )
+        )
+
+        // Floating top scoreboard header with 6.dp active-turn indicator dot
         Row(
             modifier = Modifier
+                .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .zIndex(2f)
-                .background(MaterialTheme.colorScheme.background)
+                .onSizeChanged { topChromePx = it.height }
                 .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -788,14 +875,33 @@ private fun PlayingScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = player.name,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.weight(1f)
-                        )
+                        ) {
+                            AnimatedVisibility(
+                                visible = active,
+                                enter = fadeIn() + scaleIn(initialScale = 0.4f),
+                                exit = fadeOut() + scaleOut(targetScale = 0.4f)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .padding(end = 6.dp)
+                                        .size(6.dp)
+                                        .background(
+                                            color = MaterialTheme.colorScheme.primary,
+                                            shape = CircleShape
+                                        )
+                                )
+                            }
+                            Text(
+                                text = player.name,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                         Spacer(modifier = Modifier.width(6.dp))
                         AnimatedContent(
                             targetState = player.score,
@@ -842,117 +948,52 @@ private fun PlayingScreen(
             }
         }
 
-        val boardTransform = dragController.boardTransform
-        val backgroundFadeColor = MaterialTheme.colorScheme.background
-
-        // Full-height board play area — fades and reset chip live on outer layers above the board
-        Box(
+        // Reset chip layered strictly above the top fade and just beneath the floating score header
+        AnimatedVisibility(
+            visible = boardTransform.scale > 1.05f && !dragController.isDragging,
+            enter = fadeIn() + scaleIn(initialScale = 0.85f),
+            exit = fadeOut() + scaleOut(targetScale = 0.85f),
             modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-            contentAlignment = Alignment.Center
+                .align(Alignment.TopEnd)
+                .padding(top = topChromeDp + 8.dp, end = 12.dp)
+                .zIndex(3f)
         ) {
-            ScrabbleBoard(
-                committedBoard = game.board,
-                draftPlacements = state.draftPlacements,
-                lastTurnPositions = game.lastTurnSummary?.placedPositions.orEmpty(),
-                boardColorStyle = state.settings.boardColorStyle,
-                dragController = dragController,
-                hasSelectedRackTile = state.selectedRackTileId != null,
-                onCellClick = { pos ->
-                    val before = state.draftPlacements.size
-                    viewModel.onBoardCellClick(pos)
-                    if (before != state.draftPlacements.size || state.selectedRackTileId != null) {
-                        haptics.place()
-                    }
-                },
-                onStartBoardDrag = { tile, pos, assignedLetter, rootPos ->
-                    haptics.tap()
-                    dragController.start(
-                        tile = tile,
-                        origin = DragOrigin.FromBoard(pos, assignedLetter),
-                        rootPos = rootPos,
-                        boardLiftPx = boardLiftPx
-                    )
-                    viewModel.updateHoverPreview(tile, dragController.origin, dragController.hoveredBoardCell)
-                },
-                onDragMove = onDragMove,
-                onDragEnd = onDragEnd,
-                onDragCancel = onDragCancel,
-                modifier = Modifier.zIndex(0f)
-            )
-
-            // Outer top fade just below the score header
-            Box(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .fillMaxWidth()
-                    .height(28.dp)
-                    .zIndex(1f)
-                    .graphicsLayer { alpha = boardTransform.topOverflowFadeAlpha() }
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(backgroundFadeColor, backgroundFadeColor.copy(alpha = 0f))
-                        )
-                    )
-            )
-
-            // Outer bottom fade just above the banner / tile rack
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(28.dp)
-                    .zIndex(1f)
-                    .graphicsLayer { alpha = boardTransform.bottomOverflowFadeAlpha() }
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(backgroundFadeColor.copy(alpha = 0f), backgroundFadeColor)
-                        )
-                    )
-            )
-
-            // Reset chip layered strictly ABOVE the edge fades so it is never dimmed or washed out
-            androidx.compose.animation.AnimatedVisibility(
-                visible = boardTransform.scale > 1.05f && !dragController.isDragging,
-                enter = fadeIn() + scaleIn(initialScale = 0.85f),
-                exit = fadeOut() + scaleOut(targetScale = 0.85f),
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .padding(top = 8.dp, end = 10.dp)
-                    .zIndex(2f)
+            Surface(
+                onClick = { boardTransform.reset() },
+                color = MaterialTheme.colorScheme.inverseSurface,
+                contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+                shape = RoundedCornerShape(999.dp),
+                shadowElevation = 6.dp
             ) {
-                Surface(
-                    onClick = { boardTransform.reset() },
-                    color = MaterialTheme.colorScheme.inverseSurface,
-                    contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-                    shape = RoundedCornerShape(999.dp),
-                    shadowElevation = 6.dp
-                ) {
-                    Text(
-                        text = "%.1f× · Reset".format(boardTransform.scale),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    )
-                }
+                Text(
+                    text = "%.1f× · Reset".format(boardTransform.scale),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                )
             }
         }
 
-        // Bottom controls stay cleanly above the overflowing zoomed board
+        // Floating feedback pill — only appears right above the rack when a valid score or error is active
+        TurnFeedbackBanner(
+            activePreview = bannerPreview,
+            errorBannerMessage = bannerError,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = bottomChromeDp + 8.dp, start = 16.dp, end = 16.dp)
+                .zIndex(3f)
+        )
+
+        // Floating bottom rack & action bar
         Column(
             modifier = Modifier
+                .align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .zIndex(2f)
-                .background(MaterialTheme.colorScheme.background)
+                .onSizeChanged { bottomChromePx = it.height }
                 .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            TurnFeedbackBanner(
-                activePreview = bannerPreview,
-                errorBannerMessage = bannerError
-            )
-
             TileRack(
                 rack = game.activePlayer.rack,
                 placedIds = placedIds,

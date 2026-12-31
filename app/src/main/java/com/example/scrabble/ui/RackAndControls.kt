@@ -1,5 +1,8 @@
 package com.example.scrabble.ui
 
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -69,19 +72,25 @@ private val NoFontPadding = PlatformTextStyle(includeFontPadding = false)
 @Composable
 fun TurnFeedbackBanner(
     activePreview: MoveResult?,
-    errorBannerMessage: String?
+    errorBannerMessage: String?,
+    modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
 
     val valid = activePreview as? MoveResult.Valid
     val errorText = errorBannerMessage ?: (activePreview as? MoveResult.Invalid)?.reason
+    val hasContent = valid != null || !errorText.isNullOrBlank()
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(38.dp),
-        contentAlignment = Alignment.Center
+    AnimatedVisibility(
+        visible = hasContent,
+        enter = fadeIn(motion.fastEffectsSpec()) +
+            slideInVertically(motion.fastSpatialSpec()) { it / 2 } +
+            scaleIn(motion.fastSpatialSpec(), initialScale = 0.94f),
+        exit = fadeOut(motion.fastEffectsSpec()) +
+            slideOutVertically(motion.fastSpatialSpec()) { it / 2 } +
+            scaleOut(motion.fastSpatialSpec(), targetScale = 0.94f),
+        modifier = modifier
     ) {
         when {
             valid != null -> {
@@ -89,13 +98,11 @@ fun TurnFeedbackBanner(
                     color = scheme.secondaryContainer,
                     contentColor = scheme.onSecondaryContainer,
                     shape = RoundedCornerShape(999.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    shadowElevation = 6.dp
                 ) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 7.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         val wordsLabel = valid.words.joinToString(" · ") { it.word }
@@ -106,7 +113,7 @@ fun TurnFeedbackBanner(
                             fontWeight = FontWeight.SemiBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f, fill = false)
                         )
                         AnimatedContent(
                             targetState = valid.totalScore,
@@ -131,7 +138,7 @@ fun TurnFeedbackBanner(
                     color = scheme.errorContainer,
                     contentColor = scheme.onErrorContainer,
                     shape = RoundedCornerShape(999.dp),
-                    modifier = Modifier.fillMaxWidth()
+                    shadowElevation = 6.dp
                 ) {
                     Text(
                         text = errorText,
@@ -139,7 +146,7 @@ fun TurnFeedbackBanner(
                         fontWeight = FontWeight.Medium,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                     )
                 }
             }

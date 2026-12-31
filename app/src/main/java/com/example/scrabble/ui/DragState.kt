@@ -34,12 +34,24 @@ class BoardTransformState {
 
     // Unscaled square 15x15 grid bounds (used for exact inverse cell math)
     var gridBoundsInRoot by mutableStateOf(Rect.Zero)
-    // Full vertical area between score header and bottom banner/rack (allows vertical zoom overflow)
+    // Full-screen PlayingScreen bounds (board renders edge-to-edge vertically behind floating chrome)
     var visibleBoundsInRoot by mutableStateOf(Rect.Zero)
+    var topChromePx by mutableFloatStateOf(0f)
+    var bottomChromePx by mutableFloatStateOf(0f)
     var gridPaddingPx by mutableFloatStateOf(0f)
 
     val activeViewportBounds: Rect
         get() = if (!visibleBoundsInRoot.isEmpty) visibleBoundsInRoot else gridBoundsInRoot
+
+    // Open play region between the floating top score header and bottom rack/action bar
+    val safeViewportBounds: Rect
+        get() {
+            val v = activeViewportBounds
+            if (v.isEmpty) return v
+            val safeTop = (v.top + topChromePx).coerceAtMost(v.bottom)
+            val safeBottom = (v.bottom - bottomChromePx).coerceAtLeast(safeTop)
+            return Rect(left = v.left, top = safeTop, right = v.right, bottom = safeBottom)
+        }
 
     private var savedBeforeAutoZoomScale = 1f
     private var savedBeforeAutoZoomOffsetX = 0f
@@ -48,17 +60,17 @@ class BoardTransformState {
         private set
 
     fun topOverflowFadeAlpha(): Float {
-        if (scale <= 1.02f || gridBoundsInRoot.isEmpty || activeViewportBounds.isEmpty) return 0f
+        if (scale <= 1.02f || gridBoundsInRoot.isEmpty || safeViewportBounds.isEmpty) return 0f
         val scaledTop = gridBoundsInRoot.center.y + offsetY - (gridBoundsInRoot.height * scale / 2f)
-        val overlap = activeViewportBounds.top - scaledTop
-        return ((overlap + 8f) / 36f).coerceIn(0f, 1f)
+        val overlap = safeViewportBounds.top - scaledTop
+        return ((overlap + 12f) / 40f).coerceIn(0f, 1f)
     }
 
     fun bottomOverflowFadeAlpha(): Float {
-        if (scale <= 1.02f || gridBoundsInRoot.isEmpty || activeViewportBounds.isEmpty) return 0f
+        if (scale <= 1.02f || gridBoundsInRoot.isEmpty || safeViewportBounds.isEmpty) return 0f
         val scaledBottom = gridBoundsInRoot.center.y + offsetY + (gridBoundsInRoot.height * scale / 2f)
-        val overlap = scaledBottom - activeViewportBounds.bottom
-        return ((overlap + 8f) / 36f).coerceIn(0f, 1f)
+        val overlap = scaledBottom - safeViewportBounds.bottom
+        return ((overlap + 12f) / 40f).coerceIn(0f, 1f)
     }
 
     fun capturePreDragTransform() {
@@ -188,8 +200,8 @@ class BoardTransformState {
 
     fun rootToCell(rootPos: Offset): Position? {
         val bounds = gridBoundsInRoot
-        val viewport = activeViewportBounds
-        if (bounds.isEmpty || !viewport.contains(rootPos)) return null
+        val safe = safeViewportBounds
+        if (bounds.isEmpty || !safe.contains(rootPos)) return null
 
         val w = bounds.width
         val h = bounds.height
@@ -213,9 +225,9 @@ class BoardTransformState {
             return Triple(1f, 0f, 0f)
         }
         val visibleW = if (activeViewportBounds.width > 0f) activeViewportBounds.width else width
-        val visibleH = if (activeViewportBounds.height > 0f) activeViewportBounds.height else height
+        val safeH = if (safeViewportBounds.height > 0f) safeViewportBounds.height else height
         val maxX = ((width * clampedScale - visibleW) / 2f).coerceAtLeast(0f)
-        val maxY = ((height * clampedScale - visibleH) / 2f).coerceAtLeast(0f)
+        val maxY = ((height * clampedScale - safeH) / 2f).coerceAtLeast(0f)
         return Triple(
             clampedScale,
             newOffsetX.coerceIn(-maxX, maxX),
@@ -267,7 +279,7 @@ class DragController(
         get() {
             if (activeTile == null) return false
             val target = Offset(pointerInRoot.x, pointerInRoot.y - boardLiftOffsetY)
-            return boardTransform.activeViewportBounds.contains(target)
+            return boardTransform.safeViewportBounds.contains(target)
         }
 
     fun start(
@@ -310,7 +322,7 @@ class DragController(
         } else {
             hoveredRackSlot = null
             val targetPoint = Offset(rootPos.x, rootPos.y - boardLiftOffsetY)
-            if (boardTransform.activeViewportBounds.contains(targetPoint)) {
+            if (boardTransform.safeViewportBounds.contains(targetPoint)) {
                 boardTransform.triggerAutoZoomAt(targetPoint)
             }
             hoveredBoardCell = boardTransform.rootToCell(targetPoint)

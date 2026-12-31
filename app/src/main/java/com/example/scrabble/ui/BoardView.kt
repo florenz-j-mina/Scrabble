@@ -1,13 +1,8 @@
 package com.example.scrabble.ui
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -24,14 +19,12 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -65,6 +58,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -115,11 +109,18 @@ private fun resolveBoardPalette(
         scheme.onSurface
     }
 
+    // Standard empty squares always use the exact same neutral Material 3 surface color
+    val neutralNormalCell = if (darkTheme) {
+        scheme.surfaceContainerLow
+    } else {
+        lerp(scheme.surfaceContainerHigh, scheme.surfaceContainer, 0.45f)
+    }
+
     return when (style) {
         BoardColorStyle.MATERIAL_3 -> if (darkTheme) {
             val sink = scheme.surfaceContainerLowest
             BoardPalette(
-                normalCell = scheme.surfaceContainerLow,
+                normalCell = neutralNormalCell,
                 twCell = lerp(scheme.errorContainer, sink, 0.26f),
                 twLabel = scheme.onErrorContainer.copy(alpha = 0.72f),
                 dwCell = lerp(scheme.tertiaryContainer, sink, 0.26f),
@@ -137,7 +138,7 @@ private fun resolveBoardPalette(
         } else {
             val shade = scheme.onSurface
             BoardPalette(
-                normalCell = lerp(scheme.surfaceContainerHigh, scheme.surfaceContainer, 0.45f),
+                normalCell = neutralNormalCell,
                 twCell = lerp(scheme.errorContainer, shade, 0.12f),
                 twLabel = scheme.onErrorContainer.copy(alpha = 0.78f),
                 dwCell = lerp(scheme.tertiaryContainer, shade, 0.12f),
@@ -157,7 +158,7 @@ private fun resolveBoardPalette(
         BoardColorStyle.CLASSIC -> if (darkTheme) {
             val base = scheme.surfaceContainerLowest
             BoardPalette(
-                normalCell = lerp(base, Color(0xFF354B3E), 0.34f),
+                normalCell = neutralNormalCell,
                 twCell = lerp(base, Color(0xFFA94744), 0.38f),
                 twLabel = lerp(scheme.onSurface, Color(0xFFFFC8C4), 0.45f).copy(alpha = 0.72f),
                 dwCell = lerp(base, Color(0xFFB66C74), 0.34f),
@@ -175,7 +176,7 @@ private fun resolveBoardPalette(
         } else {
             val base = scheme.surfaceContainer
             BoardPalette(
-                normalCell = lerp(base, Color(0xFF5D806B), 0.28f),
+                normalCell = neutralNormalCell,
                 twCell = lerp(base, Color(0xFFC95A56), 0.44f),
                 twLabel = lerp(scheme.onSurface, Color(0xFF7D2421), 0.65f).copy(alpha = 0.78f),
                 dwCell = lerp(base, Color(0xFFDC8C93), 0.44f),
@@ -202,6 +203,8 @@ fun ScrabbleBoard(
     boardColorStyle: BoardColorStyle,
     dragController: DragController,
     hasSelectedRackTile: Boolean,
+    topChromePadding: Dp,
+    bottomChromePadding: Dp,
     onCellClick: (Position) -> Unit,
     onStartBoardDrag: (Tile, Position, Char?, Offset) -> Unit,
     onDragMove: (Offset) -> Unit,
@@ -243,9 +246,7 @@ fun ScrabbleBoard(
         }
     }
 
-    // Full-height viewport between the score header and bottom banner/rack:
-    // clips horizontally at screen edges (with 4.dp inset) while letting the zoomed
-    // board overflow smoothly vertically beneath the header and above the rack.
+    // Full-screen base layer: fills the whole screen vertically so zoom flows behind floating header & rack
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -348,16 +349,15 @@ fun ScrabbleBoard(
                 }
             }
             .drawWithContent {
-                // Clip strictly on left/right so vertical zoom overflow flows smoothly into the empty space
                 clipRect(
                     left = 0f,
-                    top = -10_000f,
+                    top = 0f,
                     right = size.width,
-                    bottom = size.height + 10_000f
+                    bottom = size.height
                 ) {
                     this@drawWithContent.drawContent()
                 }
-                // Faint horizontal edge fades when panned horizontally while zoomed
+                // Faint side edge fades when horizontally panned while zoomed
                 val s = transform.scale
                 val gridW = transform.gridBoundsInRoot.width
                 val visibleW = size.width
@@ -387,72 +387,78 @@ fun ScrabbleBoard(
                         )
                     }
                 }
-            },
-        contentAlignment = Alignment.Center
+            }
     ) {
-        // Unclipped square 15x15 grid centered in the play area
-        BoxWithConstraints(
+        // Center the resting square grid strictly in the open area between floating header & bottom controls
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(1f)
-                .onGloballyPositioned { coords ->
-                    transform.gridBoundsInRoot = coords.boundsInRoot()
-                    transform.gridPaddingPx = gridInnerPaddingPx
-                }
+                .fillMaxSize()
+                .padding(top = topChromePadding, bottom = bottomChromePadding),
+            contentAlignment = Alignment.Center
         ) {
-            val gridWidthDp = maxWidth
-            val gap = 2.5.dp
-            val cellTextSize = (gridWidthDp.value / 27.5f).coerceIn(10f, 15.5f).sp
-            val pointTextSize = (gridWidthDp.value / 68f).coerceIn(5f, 7f).sp
-            val bonusTextSize = (gridWidthDp.value / 50f).coerceIn(6f, 8.5f).sp
-
-            Column(
+            BoxWithConstraints(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        transformOrigin = TransformOrigin.Center
-                        scaleX = transform.scale
-                        scaleY = transform.scale
-                        translationX = transform.offsetX
-                        translationY = transform.offsetY
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .onGloballyPositioned { coords ->
+                        transform.gridBoundsInRoot = coords.boundsInRoot()
+                        transform.gridPaddingPx = gridInnerPaddingPx
                     }
-                    .padding(gridInnerPadding),
-                verticalArrangement = Arrangement.spacedBy(gap)
             ) {
-                for (row in 0 until BoardLayout.SIZE) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(gap)
-                    ) {
-                        for (col in 0 until BoardLayout.SIZE) {
-                            val pos = Position(row, col)
-                            val committed = committedBoard[pos]
-                            val draft = draftMap[pos]
-                            val isDraggedSource = pos == draggingBoardOriginPos
-                            val isHoveredDropTarget = dragController.isDragging &&
-                                dragController.hoveredBoardCell == pos &&
-                                committed == null
-                            val isLastTurn = pos in lastTurnPositions
-                            val premium = BoardLayout.premiumAt(pos)
+                val gridWidthDp = maxWidth
+                val gap = 2.5.dp
+                val cellTextSize = (gridWidthDp.value / 27.5f).coerceIn(10f, 15.5f).sp
+                val pointTextSize = (gridWidthDp.value / 68f).coerceIn(5f, 7f).sp
+                val bonusTextSize = (gridWidthDp.value / 50f).coerceIn(6f, 8.5f).sp
 
-                            BoardCell(
-                                premium = premium,
-                                palette = palette,
-                                committed = committed,
-                                draft = if (isDraggedSource) null else draft,
-                                isLastTurn = isLastTurn,
-                                isHoveredDropTarget = isHoveredDropTarget,
-                                highlightEmpty = hasSelectedRackTile && committed == null && draft == null,
-                                letterFontSize = cellTextSize,
-                                pointFontSize = pointTextSize,
-                                bonusFontSize = bonusTextSize,
-                                pointAlphaProvider = pointAlphaProvider,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .fillMaxSize()
-                            )
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            transformOrigin = TransformOrigin.Center
+                            scaleX = transform.scale
+                            scaleY = transform.scale
+                            translationX = transform.offsetX
+                            translationY = transform.offsetY
+                        }
+                        .padding(gridInnerPadding),
+                    verticalArrangement = Arrangement.spacedBy(gap)
+                ) {
+                    for (row in 0 until BoardLayout.SIZE) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(gap)
+                        ) {
+                            for (col in 0 until BoardLayout.SIZE) {
+                                val pos = Position(row, col)
+                                val committed = committedBoard[pos]
+                                val draft = draftMap[pos]
+                                val isDraggedSource = pos == draggingBoardOriginPos
+                                val isHoveredDropTarget = dragController.isDragging &&
+                                    dragController.hoveredBoardCell == pos &&
+                                    committed == null
+                                val isLastTurn = pos in lastTurnPositions
+                                val premium = BoardLayout.premiumAt(pos)
+
+                                BoardCell(
+                                    premium = premium,
+                                    palette = palette,
+                                    committed = committed,
+                                    draft = if (isDraggedSource) null else draft,
+                                    isLastTurn = isLastTurn,
+                                    isHoveredDropTarget = isHoveredDropTarget,
+                                    highlightEmpty = hasSelectedRackTile && committed == null && draft == null,
+                                    letterFontSize = cellTextSize,
+                                    pointFontSize = pointTextSize,
+                                    bonusFontSize = bonusTextSize,
+                                    pointAlphaProvider = pointAlphaProvider,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxSize()
+                                )
+                            }
                         }
                     }
                 }
@@ -574,7 +580,6 @@ private fun BoardCell(
                 )
             )
             if (isBlank) {
-                // Subtle corner dot helps distinguish blank tiles alongside italics at any zoom level
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
