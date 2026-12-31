@@ -72,10 +72,29 @@ jobs:
               text = ws_re.sub(" ", value).replace("|", "/").replace("\t", " ").strip()
               return text
 
-          def shorten(text: str) -> str:
-              if len(text) <= max_def_len:
+          def ensure_punctuation(text: str) -> str:
+              text = text.strip()
+              if not text:
                   return text
-              cut = text[:max_def_len].rsplit(" ", 1)[0].rstrip(" ,;:-")
+              if text[-1] in ".!?…\"')":
+                  return text
+              text = text.rstrip(" ,;:-/")
+              if not text:
+                  return text
+              if text[-1] in ".!?…":
+                  return text
+              return text + "."
+
+          def shorten(text: str) -> str:
+              text = text.strip()
+              if len(text) <= max_def_len:
+                  return ensure_punctuation(text)
+              window = text[:max_def_len + 1]
+              cut_idx = window.rfind(" ")
+              if cut_idx > 0:
+                  cut = text[:cut_idx].rstrip(" ,;:-/.!?")
+              else:
+                  cut = text[:max_def_len].rstrip(" ,;:-/.!?")
               return (cut if cut else text[:max_def_len]) + "…"
 
           def pick_pos(obj: dict, fallback: str) -> str:
