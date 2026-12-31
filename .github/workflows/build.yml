@@ -42,6 +42,70 @@ jobs:
           fi
           wc -l app/src/main/assets/csw24.txt app/src/main/assets/nwl2023.txt
 
+      - name: Build offline definitions asset
+        run: |
+          mkdir -p app/src/main/assets
+          if [ ! -f app/src/main/assets/definitions.tsv.gz ]; then
+            curl -fsSL https://raw.githubusercontent.com/CloudBytes-Academy/English-Dictionary-Open-Source/main/v2/dictionary.jsonl.gz \
+              -o /tmp/dictionary.jsonl.gz
+            python3 - <<'PY'
+          import gzip
+          import json
+          import os
+          import re
+          from collections import defaultdict
+
+          word_re = re.compile(r"^[A-Z]{2,}$")
+          ws_re = re.compile(r"\s+")
+          max_def_len = 160
+          max_defs_per_word = 2
+
+          def shorten(text: str) -> str:
+              if len(text) <= max_def_len:
+                  return text
+              cut = text[:max_def_len].rsplit(" ", 1)[0].rstrip(" ,;:-")
+              return (cut if cut else text[:max_def_len]) + "…"
+
+          entries = defaultdict(list)
+          seen = defaultdict(set)
+
+          with gzip.open("/tmp/dictionary.jsonl.gz", "rt", encoding="utf-8") as src:
+              for line in src:
+                  if not line.strip():
+                      continue
+                  row = json.loads(line)
+                  word = (row.get("word") or "").strip().upper()
+                  if not word_re.match(word):
+                      continue
+                  if len(entries[word]) >= max_defs_per_word:
+                      continue
+                  raw_def = ws_re.sub(" ", (row.get("definition") or "")).replace("|", "/").replace("\t", " ").strip()
+                  if not raw_def:
+                      continue
+                  pos = ws_re.sub(" ", (row.get("pos") or "")).strip().lower()
+                  formatted = f"({pos}) {shorten(raw_def)}" if pos else shorten(raw_def)
+                  key = formatted.lower()
+                  if key in seen[word]:
+                      continue
+                  seen[word].add(key)
+                  entries[word].append(formatted)
+
+          out_path = "app/src/main/assets/definitions.tsv.gz"
+          tmp_path = out_path + ".tmp"
+          with open(tmp_path, "wb") as raw_out:
+              with gzip.GzipFile(filename="definitions.tsv", mode="wb", fileobj=raw_out, mtime=0) as gz:
+                  for word in sorted(entries.keys()):
+                      joined = " | ".join(entries[word])
+                      gz.write(f"{word}\t{joined}\n".encode("utf-8"))
+          os.replace(tmp_path, out_path)
+          os.remove("/tmp/dictionary.jsonl.gz")
+
+          print(f"Generated {out_path}: {len(entries):,} words, {os.path.getsize(out_path):,} bytes")
+          if len(entries) < 50_000:
+              raise SystemExit(f"Unexpectedly small definition count: {len(entries)}")
+          PY
+          fi
+
       - name: Set up Gradle 9.9.4
         uses: gradle/actions/setup-gradle@v6
         with:
