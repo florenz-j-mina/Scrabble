@@ -946,3 +946,52 @@ fun ExitConfirmCard(
         }
     }
 }
+
+@Composable
+fun PassConfirmCard(
+    endsGameOnPass: Boolean,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = MaterialTheme.shapes.extraLarge,
+        tonalElevation = 6.dp,
+        shadowElevation = 18.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = "Pass turn?",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = if (endsGameOnPass) {
+                    "Passing now will end the game."
+                } else {
+                    "You'll score 0 points this turn."
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text("Cancel")
+                }
+                Spacer(modifier = Modifier.size(6.dp))
+                Button(onClick = onConfirm) {
+                    Text("Pass")
+                }
+            }
+        }
+    }
+}

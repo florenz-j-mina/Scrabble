@@ -1,5 +1,10 @@
 package com.example.scrabble.ui
 
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import android.graphics.Typeface
+import android.graphics.Paint
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -246,6 +251,18 @@ fun ScrabbleBoard(
         }
     }
 
+    val coordColor = scheme.onBackground
+    val coordBgHalo = scheme.background
+    val coordTextSizePx = with(density) { 9.5.sp.toPx() }
+    val coordPaint = remember(coordColor, coordBgHalo, coordTextSizePx) {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textAlign = Paint.Align.CENTER
+            textSize = coordTextSizePx
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            setShadowLayer(4f, 0f, 0f, coordBgHalo.toArgb())
+        }
+    }
+
     // Full-screen base layer: fills the whole screen vertically so zoom flows behind floating header & rack
     Box(
         modifier = modifier
@@ -385,6 +402,51 @@ fun ScrabbleBoard(
                             topLeft = Offset(size.width - f, 0f),
                             size = Size(f, size.height)
                         )
+                    }
+                }
+
+                // Subtle A–O and 1–15 coordinates fade in along the grid edges when zoomed past 1.25×
+                if (s > 1.25f && !transform.gridBoundsInRoot.isEmpty) {
+                    val coordAlpha = ((s - 1.25f) / 0.25f).coerceIn(0f, 1f) * 0.62f
+                    val grid = transform.gridBoundsInRoot
+                    val viewport = transform.visibleBoundsInRoot
+                    val safe = transform.safeViewportBounds
+                    val pad = transform.gridPaddingPx
+                    val w = grid.width
+                    val h = grid.height
+                    val cellW = (w - 2f * pad) / BoardLayout.SIZE
+                    val cellH = (h - 2f * pad) / BoardLayout.SIZE
+
+                    val gridScaledTop = (grid.center.y + transform.offsetY - h * s / 2f) - viewport.top
+                    val gridScaledLeft = (grid.center.x + transform.offsetX - w * s / 2f) - viewport.left
+                    val safeLocalTop = safe.top - viewport.top
+                    val safeLocalBottom = safe.bottom - viewport.top
+
+                    val colLabelY = (gridScaledTop - 5.dp.toPx()).coerceAtLeast(safeLocalTop + 11.dp.toPx())
+                    val rowLabelX = (gridScaledLeft - 7.dp.toPx()).coerceAtLeast(8.dp.toPx())
+                    val baselineOffset = -(coordPaint.fontMetrics.ascent + coordPaint.fontMetrics.descent) / 2f
+                    val minColX = 18.dp.toPx()
+                    val maxColX = size.width - 10.dp.toPx()
+                    val minRowY = safeLocalTop + 18.dp.toPx()
+                    val maxRowY = safeLocalBottom - 10.dp.toPx()
+
+                    coordPaint.color = coordColor.copy(alpha = coordAlpha).toArgb()
+                    drawIntoCanvas { canvas ->
+                        val native = canvas.nativeCanvas
+                        for (col in 0 until BoardLayout.SIZE) {
+                            val localX = pad + (col + 0.5f) * cellW
+                            val screenX = ((localX - w / 2f) * s + grid.center.x + transform.offsetX) - viewport.left
+                            if (screenX in minColX..maxColX) {
+                                native.drawText(('A' + col).toString(), screenX, colLabelY + baselineOffset, coordPaint)
+                            }
+                        }
+                        for (row in 0 until BoardLayout.SIZE) {
+                            val localY = pad + (row + 0.5f) * cellH
+                            val screenY = ((localY - h / 2f) * s + grid.center.y + transform.offsetY) - viewport.top
+                            if (screenY in minRowY..maxRowY) {
+                                native.drawText((row + 1).toString(), rowLabelX, screenY + baselineOffset, coordPaint)
+                            }
+                        }
                     }
                 }
             }

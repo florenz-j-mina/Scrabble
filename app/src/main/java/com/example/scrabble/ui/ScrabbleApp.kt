@@ -1,7 +1,9 @@
 package com.example.scrabble.ui
 
+import com.example.scrabble.game.ScrabbleEngine
+import androidx.compose.runtime.DisposableEffect
+import android.view.WindowManager
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -78,6 +80,22 @@ fun ScrabbleApp(viewModel: GameViewModel) {
     val density = LocalDensity.current
     val activity = LocalContext.current as? Activity
 
+    val keepScreenOn = !state.isLoadingDictionary &&
+        state.dictionaryError == null &&
+        state.game.phase == TurnPhase.PLAYING
+
+    DisposableEffect(activity, keepScreenOn) {
+        val window = activity?.window
+        if (keepScreenOn) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
     val boardTransform = remember { BoardTransformState() }
     val dragController = remember(boardTransform) { DragController(boardTransform) }
     val boardLiftPx = with(density) { 54.dp.toPx() }
@@ -96,6 +114,7 @@ fun ScrabbleApp(viewModel: GameViewModel) {
         state.showWordListBrowser ||
         state.pendingBlankPosition != null ||
         state.showSwapSheet ||
+        state.showPassConfirm ||
         state.showNewGameConfirm ||
         state.showExitConfirm
 
@@ -111,6 +130,7 @@ fun ScrabbleApp(viewModel: GameViewModel) {
             state.showExitConfirm -> viewModel.requestExitDialog(false)
             state.pendingBlankPosition != null -> viewModel.dismissBlankPicker()
             state.showSwapSheet -> viewModel.closeSwapSheet()
+            state.showPassConfirm -> viewModel.requestPassDialog(false)
             state.showNewGameConfirm -> viewModel.requestNewGameDialog(false)
             state.showWordListBrowser -> {
                 if (state.downloadingEntryPath == null && !state.isUpdatingWordList) {
@@ -257,6 +277,7 @@ fun ScrabbleApp(viewModel: GameViewModel) {
                             state.showExitConfirm -> viewModel.requestExitDialog(false)
                             state.pendingBlankPosition != null -> viewModel.dismissBlankPicker()
                             state.showSwapSheet -> viewModel.closeSwapSheet()
+                            state.showPassConfirm -> viewModel.requestPassDialog(false)
                             state.showNewGameConfirm -> viewModel.requestNewGameDialog(false)
                             state.showWordListBrowser -> {
                                 if (state.downloadingEntryPath == null && !state.isUpdatingWordList) {
@@ -383,6 +404,23 @@ fun ScrabbleApp(viewModel: GameViewModel) {
                     viewModel.assignBlankLetter(letter)
                 },
                 onDismiss = viewModel::dismissBlankPicker
+            )
+        }
+
+        AnimatedVisibility(
+            visible = state.showPassConfirm,
+            enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec(), initialScale = 0.92f),
+            exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.94f),
+            modifier = Modifier.align(Alignment.Center)
+        ) {
+            PassConfirmCard(
+                endsGameOnPass = state.game.consecutiveScorelessTurns + 1 >=
+                    ScrabbleEngine.MAX_CONSECUTIVE_SCORELESS_TURNS,
+                onConfirm = {
+                    haptics.tap()
+                    viewModel.passTurn()
+                },
+                onDismiss = { viewModel.requestPassDialog(false) }
             )
         }
 
@@ -875,33 +913,14 @@ private fun PlayingScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
+                        Text(
+                            text = player.name,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
-                        ) {
-                            AnimatedVisibility(
-                                visible = active,
-                                enter = fadeIn() + scaleIn(initialScale = 0.4f),
-                                exit = fadeOut() + scaleOut(targetScale = 0.4f)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .padding(end = 6.dp)
-                                        .size(6.dp)
-                                        .background(
-                                            color = MaterialTheme.colorScheme.primary,
-                                            shape = CircleShape
-                                        )
-                                )
-                            }
-                            Text(
-                                text = player.name,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        )
                         Spacer(modifier = Modifier.width(6.dp))
                         AnimatedContent(
                             targetState = player.score,
@@ -1030,7 +1049,7 @@ private fun PlayingScreen(
                 hasDraft = state.draftPlacements.isNotEmpty(),
                 onPass = {
                     haptics.tap()
-                    viewModel.passTurn()
+                    viewModel.requestPassDialog(true)
                 },
                 onSwap = {
                     haptics.tap()

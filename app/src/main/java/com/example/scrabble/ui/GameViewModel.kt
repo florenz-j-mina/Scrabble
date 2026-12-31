@@ -53,6 +53,7 @@ data class ScrabbleUiState(
     val showSettingsMenu: Boolean = false,
     val showSwapSheet: Boolean = false,
     val swapSelectionIds: Set<Int> = emptySet(),
+    val showPassConfirm: Boolean = false,
     val showNewGameConfirm: Boolean = false,
     val showExitConfirm: Boolean = false,
     val errorBannerMessage: String? = null
@@ -427,6 +428,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         )
         _uiState.update {
             it.copy(
+                showPassConfirm = false,
                 game = game,
                 draftPlacements = emptyList(),
                 selectedRackTileId = null,
@@ -793,6 +795,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun passTurn() {
         _uiState.update { current ->
             current.copy(
+                showPassConfirm = false,
                 game = ScrabbleEngine.passTurn(current.game),
                 draftPlacements = emptyList(),
                 selectedRackTileId = null,
@@ -865,6 +868,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         return succeeded
     }
 
+    fun requestPassDialog(show: Boolean) {
+        _uiState.update { it.copy(showPassConfirm = show) }
+    }
+
     fun requestNewGameDialog(show: Boolean) {
         _uiState.update { it.copy(showSettingsMenu = false, showWordListBrowser = false, showNewGameConfirm = show) }
     }
@@ -872,6 +879,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     fun returnToSetup() {
         _uiState.update {
             it.copy(
+                showPassConfirm = false,
                 game = it.game.copy(phase = TurnPhase.SETUP),
                 draftPlacements = emptyList(),
                 selectedRackTileId = null,
