@@ -14,16 +14,8 @@ object SettingsStore {
         if (!file.exists()) return@withContext AppSettings()
         runCatching {
             val json = JSONObject(file.readText())
-            val option = WordListOption.fromId(json.optString("wordList"))
-            val customName = json.optString("customWordListName").takeIf { it.isNotBlank() }
-            val effectiveOption = if (option == WordListOption.CUSTOM && !AssetDictionaryLoader.hasCustomFile(context)) {
-                WordListOption.ENABLE
-            } else {
-                option
-            }
             AppSettings(
-                wordList = effectiveOption,
-                customWordListName = customName,
+                wordList = WordListOption.fromId(json.optString("wordList")),
                 hapticsEnabled = json.optBoolean("hapticsEnabled", true),
                 dynamicColor = json.optBoolean("dynamicColor", true)
             )
@@ -33,9 +25,6 @@ object SettingsStore {
     suspend fun save(context: Context, settings: AppSettings) = withContext(Dispatchers.IO) {
         val json = JSONObject().apply {
             put("wordList", settings.wordList.id)
-            if (settings.customWordListName != null) {
-                put("customWordListName", settings.customWordListName)
-            }
             put("hapticsEnabled", settings.hapticsEnabled)
             put("dynamicColor", settings.dynamicColor)
         }

@@ -11,7 +11,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -44,7 +43,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.boundsInRoot
@@ -68,7 +66,6 @@ fun TurnFeedbackBanner(
     val valid = activePreview as? MoveResult.Valid
     val errorText = errorBannerMessage ?: (activePreview as? MoveResult.Invalid)?.reason
 
-    // Fixed minimum height keeps the board steady with zero layout jumps
     Box(
         modifier = Modifier
             .fillMaxWidth()
@@ -298,26 +295,19 @@ private fun RackTileChip(
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
-    val darkTheme = isSystemInDarkTheme()
     val motion = MaterialTheme.motionScheme
-
-    val restingBg = if (darkTheme) {
-        lerp(Color(0xFFECE4D5), scheme.primaryContainer, 0.08f)
-    } else {
-        lerp(Color(0xFFFFFCF5), scheme.primaryContainer, 0.06f)
-    }
-    val restingFg = Color(0xFF1A1714)
 
     val lift by animateDpAsState(
         targetValue = if (isSelected && !isPlaced && !isBeingDragged) (-7).dp else 0.dp,
         animationSpec = motion.fastSpatialSpec(),
         label = "tileLift"
     )
+    // Restored previous Material 3 tonal tile palette (dark in dark theme, crisp surface in light)
     val bgColor by animateColorAsState(
         targetValue = when {
-            isPlaced || isBeingDragged -> scheme.surfaceContainerLowest.copy(alpha = 0.25f)
+            isPlaced || isBeingDragged -> scheme.surfaceContainerLowest.copy(alpha = 0.45f)
             isSelected -> scheme.primary
-            else -> restingBg
+            else -> scheme.surfaceBright
         },
         animationSpec = motion.fastEffectsSpec(),
         label = "tileBg"
@@ -326,7 +316,7 @@ private fun RackTileChip(
         targetValue = when {
             isPlaced || isBeingDragged -> Color.Transparent
             isSelected -> scheme.onPrimary
-            else -> restingFg
+            else -> scheme.onSurface
         },
         animationSpec = motion.fastEffectsSpec(),
         label = "tileFg"
@@ -339,9 +329,9 @@ private fun RackTileChip(
         border = BorderStroke(
             width = if (isSelected) 2.dp else 1.dp,
             color = when {
-                isPlaced || isBeingDragged -> scheme.outlineVariant.copy(alpha = 0.35f)
+                isPlaced || isBeingDragged -> scheme.outlineVariant.copy(alpha = 0.3f)
                 isSelected -> scheme.onPrimary.copy(alpha = 0.35f)
-                else -> Color(0xFF5D564B).copy(alpha = if (darkTheme) 0.50f else 0.38f)
+                else -> scheme.outlineVariant
             }
         ),
         shadowElevation = if (isSelected) 6.dp else if (isPlaced || isBeingDragged) 0.dp else 2.dp,
@@ -352,15 +342,15 @@ private fun RackTileChip(
                 Text(
                     text = tile.letter?.toString() ?: "★",
                     fontSize = 20.sp,
-                    fontWeight = FontWeight.ExtraBold,
+                    fontWeight = FontWeight.Bold,
                     modifier = Modifier.align(Alignment.Center)
                 )
                 if (!tile.isBlank) {
                     Text(
                         text = tile.points.toString(),
                         fontSize = 9.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = fgColor.copy(alpha = 0.72f),
+                        fontWeight = FontWeight.SemiBold,
+                        color = fgColor.copy(alpha = 0.78f),
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(end = 3.dp, bottom = 2.dp)
@@ -379,26 +369,26 @@ fun FloatingDraggedTile(
 ) {
     val scheme = MaterialTheme.colorScheme
     Surface(
-        color = scheme.primary,
+        color = scheme.primary.copy(alpha = 0.94f),
         contentColor = scheme.onPrimary,
         shape = RoundedCornerShape(12.dp),
         border = BorderStroke(1.5.dp, scheme.onPrimary.copy(alpha = 0.45f)),
         shadowElevation = 14.dp,
-        modifier = modifier.size(52.dp)
+        modifier = modifier.size(48.dp)
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             Text(
                 text = (tile.letter ?: displayLetterOverride ?: '★').toString(),
-                fontSize = 24.sp,
-                fontWeight = FontWeight.ExtraBold,
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
                 modifier = Modifier.align(Alignment.Center)
             )
             if (!tile.isBlank) {
                 Text(
                     text = tile.points.toString(),
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = scheme.onPrimary.copy(alpha = 0.8f),
+                    fontSize = 9.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = scheme.onPrimary.copy(alpha = 0.82f),
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(end = 4.dp, bottom = 2.dp)

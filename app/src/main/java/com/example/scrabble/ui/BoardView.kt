@@ -13,7 +13,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -38,12 +37,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.boundsInRoot
@@ -81,6 +81,8 @@ fun ScrabbleBoard(
     val framePadding = 8.dp
     val frameShape = RoundedCornerShape(18.dp)
     val innerClipShape = RoundedCornerShape(8.dp)
+    val fadeColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.58f)
+    val fadeThicknessPx = with(density) { 20.dp.toPx() }
 
     val latestDraftMap by rememberUpdatedState(draftMap)
     val latestHasSelected by rememberUpdatedState(hasSelectedRackTile)
@@ -99,15 +101,14 @@ fun ScrabbleBoard(
         modifier = modifier
             .fillMaxWidth()
             .aspectRatio(1f)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh, frameShape)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f), frameShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest, frameShape)
             .padding(framePadding)
     ) {
         val gridWidthDp = maxWidth
         val gap = 1.5.dp
         val cellTextSize = (gridWidthDp.value / 28f).coerceIn(10f, 15f).sp
         val pointTextSize = (gridWidthDp.value / 58f).coerceIn(5.5f, 8f).sp
-        val bonusTextSize = (gridWidthDp.value / 50f).coerceIn(6f, 8.5f).sp
+        val bonusTextSize = (gridWidthDp.value / 49f).coerceIn(6.5f, 9f).sp
 
         Box(
             modifier = Modifier
@@ -201,6 +202,60 @@ fun ScrabbleBoard(
                         }
                     }
                 }
+                .drawWithContent {
+                    drawContent()
+                    // Faint edge fades indicating more board extends past each scrolled edge (no blur)
+                    val s = transform.scale
+                    if (s > 1.05f) {
+                        val maxX = size.width * (s - 1f) / 2f
+                        val maxY = size.height * (s - 1f) / 2f
+                        val f = fadeThicknessPx
+                        if (transform.offsetX < maxX - 2f) {
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(fadeColor, Color.Transparent),
+                                    startX = 0f,
+                                    endX = f
+                                ),
+                                topLeft = Offset.Zero,
+                                size = Size(f, size.height)
+                            )
+                        }
+                        if (transform.offsetX > -maxX + 2f) {
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    colors = listOf(Color.Transparent, fadeColor),
+                                    startX = size.width - f,
+                                    endX = size.width
+                                ),
+                                topLeft = Offset(size.width - f, 0f),
+                                size = Size(f, size.height)
+                            )
+                        }
+                        if (transform.offsetY < maxY - 2f) {
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(fadeColor, Color.Transparent),
+                                    startY = 0f,
+                                    endY = f
+                                ),
+                                topLeft = Offset.Zero,
+                                size = Size(size.width, f)
+                            )
+                        }
+                        if (transform.offsetY > -maxY + 2f) {
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    colors = listOf(Color.Transparent, fadeColor),
+                                    startY = size.height - f,
+                                    endY = size.height
+                                ),
+                                topLeft = Offset(0f, size.height - f),
+                                size = Size(size.width, f)
+                            )
+                        }
+                    }
+                }
         ) {
             Column(
                 modifier = Modifier
@@ -252,9 +307,8 @@ fun ScrabbleBoard(
                 }
             }
 
-            // Floating zoom reset chip when zoomed in
             AnimatedVisibility(
-                visible = transform.scale > 1.05f,
+                visible = transform.scale > 1.05f && !dragController.isDragging,
                 enter = fadeIn() + scaleIn(initialScale = 0.85f),
                 exit = fadeOut() + scaleOut(targetScale = 0.85f),
                 modifier = Modifier
@@ -294,14 +348,12 @@ private fun BoardCell(
     modifier: Modifier = Modifier
 ) {
     val scheme = MaterialTheme.colorScheme
-    val darkTheme = isSystemInDarkTheme()
     val motion = MaterialTheme.motionScheme
-    val shape = RoundedCornerShape(3.5.dp)
+    val shape = RoundedCornerShape(3.dp)
 
     val activeTile = draft ?: committed
     val isDraft = draft != null
 
-    // Expressive spring pop when a tile lands on the board
     var placedAnimReady by remember(activeTile?.tile?.id) { mutableStateOf(activeTile == null) }
     LaunchedEffect(activeTile?.tile?.id) {
         if (activeTile != null) placedAnimReady = true
@@ -317,43 +369,34 @@ private fun BoardCell(
         label = "cellTileScale"
     )
 
-    // Muted premium squares so placed tiles clearly stand out above them
-    val emptyBg: Color = when (premium) {
-        PremiumType.TW -> scheme.errorContainer.copy(alpha = if (darkTheme) 0.28f else 0.42f)
-        PremiumType.DW, PremiumType.CENTER -> scheme.tertiaryContainer.copy(alpha = if (darkTheme) 0.30f else 0.45f)
-        PremiumType.TL -> scheme.primaryContainer.copy(alpha = if (darkTheme) 0.28f else 0.42f)
-        PremiumType.DL -> scheme.secondaryContainer.copy(alpha = if (darkTheme) 0.30f else 0.45f)
-        PremiumType.NONE -> if (darkTheme) scheme.surfaceContainerLow else scheme.surfaceContainerLowest.copy(alpha = 0.72f)
-    }
-
-    // High-contrast tactile tile colors
-    val committedTileBg = if (darkTheme) {
-        lerp(Color(0xFFECE4D5), scheme.primaryContainer, 0.08f)
-    } else {
-        lerp(Color(0xFFFFFCF5), scheme.primaryContainer, 0.06f)
-    }
-    val committedTileFg = Color(0xFF1A1714)
-
+    // Restored brighter Material 3 premium square palette & dark/tonal tile style
     val bgColor: Color = when {
         isDraft -> scheme.primary
-        committed != null -> committedTileBg
-        else -> emptyBg
+        committed != null -> scheme.surfaceBright
+        else -> when (premium) {
+            PremiumType.TW -> scheme.errorContainer
+            PremiumType.DW, PremiumType.CENTER -> scheme.tertiaryContainer
+            PremiumType.TL -> scheme.primaryContainer
+            PremiumType.DL -> scheme.secondaryContainer
+            PremiumType.NONE -> scheme.surfaceContainerLow
+        }
     }
 
     val borderColor: Color = when {
         isHoveredDropTarget -> scheme.primary
         isDraft -> scheme.onPrimary.copy(alpha = 0.35f)
         isLastTurn && committed != null -> scheme.tertiary
-        committed != null -> Color(0xFF5D564B).copy(alpha = if (darkTheme) 0.55f else 0.40f)
-        highlightEmpty -> scheme.primary.copy(alpha = 0.22f)
+        committed != null -> scheme.onSurface.copy(alpha = 0.38f)
+        highlightEmpty -> scheme.primary.copy(alpha = 0.28f)
         else -> Color.Transparent
     }
 
     val borderWidth = when {
-        isHoveredDropTarget -> 2.dp
+        isHoveredDropTarget -> 2.4.dp
         isLastTurn && committed != null -> 1.8.dp
-        committed != null || isDraft -> 1.dp
-        else -> 0.5.dp
+        committed != null -> 1.2.dp
+        isDraft -> 1.dp
+        else -> 0.75.dp
     }
 
     Box(
@@ -368,21 +411,21 @@ private fun BoardCell(
         contentAlignment = Alignment.Center
     ) {
         if (activeTile != null) {
-            val contentColor = if (isDraft) scheme.onPrimary else committedTileFg
+            val contentColor = if (isDraft) scheme.onPrimary else scheme.onSurface
             val isBlank = activeTile.tile.isBlank
             Text(
                 text = activeTile.effectiveLetter?.toString() ?: "?",
                 color = contentColor,
                 fontSize = letterFontSize,
-                fontWeight = FontWeight.ExtraBold,
+                fontWeight = FontWeight.Bold,
                 fontStyle = if (isBlank) FontStyle.Italic else FontStyle.Normal
             )
             if (!isBlank) {
                 Text(
                     text = activeTile.tile.points.toString(),
-                    color = contentColor.copy(alpha = 0.72f),
+                    color = contentColor.copy(alpha = 0.78f),
                     fontSize = pointFontSize,
-                    fontWeight = FontWeight.Bold,
+                    fontWeight = FontWeight.Medium,
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
                         .padding(end = 1.dp, bottom = 0.5.dp)
@@ -390,21 +433,30 @@ private fun BoardCell(
             }
         } else {
             val (label, labelColor) = when (premium) {
-                PremiumType.TW -> "TW" to scheme.onErrorContainer.copy(alpha = 0.62f)
-                PremiumType.DW -> "DW" to scheme.onTertiaryContainer.copy(alpha = 0.65f)
-                PremiumType.CENTER -> "★" to scheme.onTertiaryContainer.copy(alpha = 0.72f)
-                PremiumType.TL -> "TL" to scheme.onPrimaryContainer.copy(alpha = 0.65f)
-                PremiumType.DL -> "DL" to scheme.onSecondaryContainer.copy(alpha = 0.65f)
+                PremiumType.TW -> "TW" to scheme.onErrorContainer
+                PremiumType.DW -> "DW" to scheme.onTertiaryContainer
+                PremiumType.CENTER -> "★" to scheme.onTertiaryContainer
+                PremiumType.TL -> "TL" to scheme.onPrimaryContainer
+                PremiumType.DL -> "DL" to scheme.onSecondaryContainer
                 PremiumType.NONE -> "" to Color.Transparent
             }
             if (label.isNotEmpty()) {
                 Text(
                     text = label,
-                    color = labelColor,
+                    color = labelColor.copy(alpha = 0.85f),
                     fontSize = bonusFontSize,
-                    fontWeight = FontWeight.Medium
+                    fontWeight = FontWeight.SemiBold
                 )
             }
+        }
+
+        // Crisp translucent target highlight when a dragged tile is aimed at this square
+        if (isHoveredDropTarget) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(scheme.primary.copy(alpha = 0.24f))
+            )
         }
     }
 }

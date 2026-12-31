@@ -1,12 +1,9 @@
 package com.example.scrabble.ui
 
-import android.os.Build
+import android.app.Activity
 import androidx.activity.compose.BackHandler
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -49,10 +46,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -61,6 +56,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.scrabble.game.GameState
+import com.example.scrabble.game.MoveResult
 import com.example.scrabble.game.TurnPhase
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
@@ -71,55 +67,58 @@ fun ScrabbleApp(viewModel: GameViewModel) {
     val haptics = rememberScrabbleHaptics(state.settings.hapticsEnabled)
     val motion = MaterialTheme.motionScheme
     val density = LocalDensity.current
+    val activity = LocalContext.current as? Activity
 
     val boardTransform = remember { BoardTransformState() }
     val dragController = remember(boardTransform) { DragController(boardTransform) }
-    val boardLiftPx = with(density) { 44.dp.toPx() }
-    val floatingHalfPx = with(density) { 26.dp.toPx() }
+    val boardLiftPx = with(density) { 54.dp.toPx() }
+    val floatingHalfPx = with(density) { 24.dp.toPx() }
     val edgePanMarginPx = with(density) { 38.dp.toPx() }
-
-    val customFileLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            viewModel.importCustomWordList(uri)
-        }
-    }
 
     val overlayOpen = state.showSettingsMenu ||
         state.pendingBlankPosition != null ||
         state.showSwapSheet ||
-        state.showNewGameConfirm
+        state.showNewGameConfirm ||
+        state.showExitConfirm
 
-    val supportsBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val blurRadius by animateDpAsState(
-        targetValue = if (overlayOpen && supportsBlur) 18.dp else 0.dp,
-        animationSpec = motion.fastEffectsSpec(),
-        label = "overlayBlur"
-    )
     val scrimAlpha by animateFloatAsState(
-        targetValue = when {
-            overlayOpen && supportsBlur -> 0.24f
-            overlayOpen -> 0.50f
-            else -> 0f
-        },
+        targetValue = if (overlayOpen) 0.48f else 0f,
         animationSpec = motion.fastEffectsSpec(),
         label = "overlayScrim"
     )
 
-    BackHandler(enabled = overlayOpen) {
+    // Back dismisses open overlays first, otherwise asks for confirmation before exiting
+    BackHandler(enabled = true) {
         when {
+            state.showExitConfirm -> viewModel.requestExitDialog(false)
             state.pendingBlankPosition != null -> viewModel.dismissBlankPicker()
             state.showSwapSheet -> viewModel.closeSwapSheet()
             state.showNewGameConfirm -> viewModel.requestNewGameDialog(false)
             state.showSettingsMenu -> viewModel.closeSettingsMenu()
+            else -> viewModel.requestExitDialog(true)
         }
     }
 
-    // Smooth auto-pan when dragging a tile near the edge of a zoomed-in board
+    // Smoothly interpolate board auto-zoom, double-tap zoom, and post-drop zoom-out
+    LaunchedEffect(boardTransform.isAnimating) {
+        while (boardTransform.isAnimating) {
+            boardTransform.stepAnimation(fraction = 0.22f)
+            if (dragController.isDragging) {
+                dragController.refreshHover()
+                viewModel.updateHoverPreview(
+                    tile = dragController.activeTile,
+                    origin = dragController.origin,
+                    hoveredCell = dragController.hoveredBoardCell
+                )
+            }
+            delay(16L)
+        }
+    }
+
+    // Auto-pan gently when dragging a tile near the edge of a zoomed board
     LaunchedEffect(dragController.isDragging) {
         while (dragController.isDragging) {
-            if (boardTransform.scale > 1.05f && dragController.isOverBoard) {
+            if (!boardTransform.isAnimating && boardTransform.scale > 1.05f && dragController.isOverBoard) {
                 val bounds = boardTransform.gridBoundsInRoot
                 val pt = dragController.visualCenterInRoot
                 var dx = 0f
@@ -145,12 +144,9 @@ fun ScrabbleApp(viewModel: GameViewModel) {
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
-        // Main app layer (blurred smoothly when any menu/dialog is open)
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
-            modifier = Modifier
-                .fillMaxSize()
-                .then(if (supportsBlur && blurRadius > 0.dp) Modifier.blur(blurRadius) else Modifier)
+            modifier = Modifier.fillMaxSize()
         ) { innerPadding ->
             Box(
                 modifier = Modifier
@@ -182,7 +178,7 @@ fun ScrabbleApp(viewModel: GameViewModel) {
                                     },
                                     onStart = { p1, p2 ->
                                         haptics.success()
-                                        boardTransform.reset()
+                                        boardTransform.resetImmediate()
                                         viewModel.startNewGame(p1, p2)
                                     }
                                 )
@@ -190,7 +186,7 @@ fun ScrabbleApp(viewModel: GameViewModel) {
                                     game = state.game,
                                     onReveal = {
                                         haptics.tap()
-                                        boardTransform.reset()
+                                        boardTransform.resetImmediate()
                                         viewModel.revealTurn()
                                     },
                                     onOpenSettings = {
@@ -213,7 +209,7 @@ fun ScrabbleApp(viewModel: GameViewModel) {
                                     },
                                     onPlayAgain = {
                                         haptics.tap()
-                                        boardTransform.reset()
+                                        boardTransform.resetImmediate()
                                         viewModel.returnToSetup()
                                     }
                                 )
@@ -224,7 +220,7 @@ fun ScrabbleApp(viewModel: GameViewModel) {
             }
         }
 
-        // Dim scrim behind overlays (stronger fallback when blur isn't available)
+        // Simple dim scrim behind menus and dialogs (no blur)
         if (scrimAlpha > 0.001f) {
             Box(
                 modifier = Modifier
@@ -235,6 +231,7 @@ fun ScrabbleApp(viewModel: GameViewModel) {
                         indication = null
                     ) {
                         when {
+                            state.showExitConfirm -> viewModel.requestExitDialog(false)
                             state.pendingBlankPosition != null -> viewModel.dismissBlankPicker()
                             state.showSwapSheet -> viewModel.closeSwapSheet()
                             state.showNewGameConfirm -> viewModel.requestNewGameDialog(false)
@@ -244,7 +241,7 @@ fun ScrabbleApp(viewModel: GameViewModel) {
             )
         }
 
-        // Floating dragged tile rendered above everything in root space
+        // Floating dragged tile rendered exactly centered at visualCenterInRoot (above finger on board)
         val draggingTile = dragController.activeTile
         if (draggingTile != null) {
             val visualCenter = dragController.visualCenterInRoot
@@ -261,7 +258,6 @@ fun ScrabbleApp(viewModel: GameViewModel) {
             )
         }
 
-        // Centered modal overlays
         AnimatedVisibility(
             visible = state.showSettingsMenu,
             enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec(), initialScale = 0.92f),
@@ -271,14 +267,11 @@ fun ScrabbleApp(viewModel: GameViewModel) {
             SettingsMenuCard(
                 settings = state.settings,
                 wordCount = state.wordCount,
+                canChangeWordList = state.game.phase == TurnPhase.SETUP,
                 canStartNewGame = state.game.phase != TurnPhase.SETUP,
                 onSelectWordList = { option ->
                     haptics.tap()
                     viewModel.selectWordList(option)
-                },
-                onPickCustomFile = {
-                    haptics.tap()
-                    customFileLauncher.launch(arrayOf("text/plain", "*/*"))
                 },
                 onToggleHaptics = { enabled ->
                     viewModel.setHapticsEnabled(enabled)
@@ -323,14 +316,29 @@ fun ScrabbleApp(viewModel: GameViewModel) {
             NewGameConfirmCard(
                 onConfirm = {
                     haptics.tap()
-                    boardTransform.reset()
+                    boardTransform.resetImmediate()
                     viewModel.returnToSetup()
                 },
                 onDismiss = { viewModel.requestNewGameDialog(false) }
             )
         }
 
-        // Bottom sheet overlay for swapping tiles
+        AnimatedVisibility(
+            visible = state.showExitConfirm,
+            enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec(), initialScale = 0.92f),
+            exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.94f),
+            modifier = Modifier.align(Alignment.Center)
+        ) {
+            ExitConfirmCard(
+                hasActiveGame = state.game.phase == TurnPhase.PLAYING || state.game.phase == TurnPhase.PASS_PHONE,
+                onConfirm = {
+                    viewModel.requestExitDialog(false)
+                    activity?.finish()
+                },
+                onDismiss = { viewModel.requestExitDialog(false) }
+            )
+        }
+
         AnimatedVisibility(
             visible = state.showSwapSheet,
             enter = slideInVertically(motion.defaultSpatialSpec()) { it } + fadeIn(),
@@ -629,7 +637,15 @@ private fun PlayingScreen(
     val placedIds = remember(state.draftPlacements) {
         state.draftPlacements.map { it.tile.id }.toSet()
     }
-    val activePreview = state.hoverPreview ?: state.movePreview
+
+    // While dragging, only show valid live score previews — errors appear only after the drop.
+    val isDragging = dragController.isDragging
+    val bannerPreview: MoveResult? = if (isDragging) {
+        (state.hoverPreview as? MoveResult.Valid) ?: (state.movePreview as? MoveResult.Valid)
+    } else {
+        state.movePreview
+    }
+    val bannerError: String? = if (isDragging) null else state.errorBannerMessage
 
     val onDragMove: (androidx.compose.ui.geometry.Offset) -> Unit = { rootPos ->
         val (cellChanged, slotChanged) = dragController.updatePointer(rootPos)
@@ -644,6 +660,7 @@ private fun PlayingScreen(
     }
 
     val onDragEnd: () -> Unit = {
+        dragController.refreshHover()
         val tile = dragController.activeTile
         val origin = dragController.origin
         if (tile != null && origin != null) {
@@ -670,7 +687,6 @@ private fun PlayingScreen(
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        // Scoreboard strip + bag count + menu button
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -745,7 +761,6 @@ private fun PlayingScreen(
             }
         }
 
-        // Board centered vertically with unclipped frame & zoom/drag support
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -781,13 +796,11 @@ private fun PlayingScreen(
             )
         }
 
-        // Live score preview & error messages only (no instructional hints)
         TurnFeedbackBanner(
-            activePreview = activePreview,
-            errorBannerMessage = state.errorBannerMessage
+            activePreview = bannerPreview,
+            errorBannerMessage = bannerError
         )
 
-        // Rack with spring shuffle, reorder & drag source
         TileRack(
             rack = game.activePlayer.rack,
             placedIds = placedIds,
@@ -818,9 +831,8 @@ private fun PlayingScreen(
             }
         )
 
-        // Turn actions
         TurnActionBar(
-            activePreview = activePreview,
+            activePreview = state.movePreview,
             canSwap = game.canSwap,
             hasDraft = state.draftPlacements.isNotEmpty(),
             onPass = {

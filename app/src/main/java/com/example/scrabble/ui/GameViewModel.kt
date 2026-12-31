@@ -1,7 +1,6 @@
 package com.example.scrabble.ui
 
 import android.app.Application
-import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.scrabble.data.AppSettings
@@ -40,6 +39,7 @@ data class ScrabbleUiState(
     val showSwapSheet: Boolean = false,
     val swapSelectionIds: Set<Int> = emptySet(),
     val showNewGameConfirm: Boolean = false,
+    val showExitConfirm: Boolean = false,
     val errorBannerMessage: String? = null
 )
 
@@ -86,7 +86,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                     it.copy(
                         isLoadingDictionary = false,
                         settings = settings,
-                        dictionaryError = err.message ?: "Could not load dictionary"
+                        dictionaryError = err.message ?: "Could not load enable1.txt"
                     )
                 }
             }
@@ -94,9 +94,8 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectWordList(option: WordListOption) {
-        if (option == WordListOption.CUSTOM && !AssetDictionaryLoader.hasCustomFile(getApplication())) {
-            return
-        }
+        // Word list can only be changed before a game starts
+        if (_uiState.value.game.phase != TurnPhase.SETUP) return
         viewModelScope.launch {
             val app = getApplication<Application>()
             val updatedSettings = _uiState.value.settings.copy(wordList = option)
@@ -105,44 +104,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             }.onSuccess { loaded ->
                 dictionary = loaded
                 SettingsStore.save(app, updatedSettings)
-                _uiState.update { current ->
-                    val newPreview = computePreview(current.game, current.draftPlacements)
-                    current.copy(
-                        settings = updatedSettings,
-                        wordCount = loaded.wordCount,
-                        movePreview = newPreview
-                    )
-                }
+                _uiState.update { it.copy(settings = updatedSettings, wordCount = loaded.wordCount) }
             }.onFailure { err ->
                 _uiState.update { it.copy(errorBannerMessage = err.message ?: "Failed to load word list") }
-            }
-        }
-    }
-
-    fun importCustomWordList(uri: Uri) {
-        viewModelScope.launch {
-            val app = getApplication<Application>()
-            runCatching {
-                AssetDictionaryLoader.importCustomFile(app, uri)
-            }.onSuccess { (loaded, displayName) ->
-                dictionary = loaded
-                val updatedSettings = _uiState.value.settings.copy(
-                    wordList = WordListOption.CUSTOM,
-                    customWordListName = displayName
-                )
-                SettingsStore.save(app, updatedSettings)
-                _uiState.update { current ->
-                    current.copy(
-                        settings = updatedSettings,
-                        wordCount = loaded.wordCount,
-                        movePreview = computePreview(current.game, current.draftPlacements),
-                        errorBannerMessage = null
-                    )
-                }
-            }.onFailure { err ->
-                _uiState.update {
-                    it.copy(errorBannerMessage = err.message ?: "Invalid word list file")
-                }
             }
         }
     }
@@ -167,6 +131,10 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(showSettingsMenu = false) }
     }
 
+    fun requestExitDialog(show: Boolean) {
+        _uiState.update { it.copy(showExitConfirm = show) }
+    }
+
     fun startNewGame(player1Name: String, player2Name: String) {
         val game = ScrabbleEngine.newGame(
             player1Name = player1Name,
@@ -186,6 +154,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
                 showSwapSheet = false,
                 swapSelectionIds = emptySet(),
                 showNewGameConfirm = false,
+                showExitConfirm = false,
                 errorBannerMessage = null
             )
         }
@@ -308,7 +277,6 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
 
-        // If dragging an unassigned blank from rack, skip speculative letter score until drop.
         val assigned = when (origin) {
             is DragOrigin.FromBoard -> origin.assignedLetter
             is DragOrigin.FromRack -> null
@@ -345,8 +313,9 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
+        // Only expose Valid score previews while dragging — errors appear only after drop.
         val preview = ScrabbleEngine.previewMove(state.game, transientDraft, dict)
-        _uiState.update { it.copy(hoverPreview = preview) }
+        _uiState.update { it.copy(hoverPreview = preview as? MoveResult.Valid) }
     }
 
     fun handleDrop(
@@ -361,7 +330,6 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
         if (state.game.phase != TurnPhase.PLAYING) return false
 
-        // 1. Dropped over rack: reorder or recall from board
         if (isOverRack) {
             return when (origin) {
                 is DragOrigin.FromRack -> {
@@ -390,7 +358,6 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // 2. Dropped on a board cell
         val targetCell = hoveredBoardCell ?: return false
         if (targetCell in state.game.board) return false
 
@@ -449,8 +416,7 @@ class GameViewModel(application: Application) : AndroidViewModel(application) {
 
     fun reorderRack(tileId: Int, targetIndex: Int) {
         _uiState.update { current ->
-            val updatedGame = reorderRackInGame(current.game, tileId, targetIndex)
-            current.copy(game = updatedGame)
+            current.copy(game = reorderRackInGame(current.game, tileId, targetIndex))
         }
         persistGame()
     }

@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -39,9 +38,9 @@ import com.example.scrabble.game.Tile
 fun SettingsMenuCard(
     settings: AppSettings,
     wordCount: Int,
+    canChangeWordList: Boolean,
     canStartNewGame: Boolean,
     onSelectWordList: (WordListOption) -> Unit,
-    onPickCustomFile: () -> Unit,
     onToggleHaptics: (Boolean) -> Unit,
     onToggleDynamicColor: (Boolean) -> Unit,
     onNewGame: () -> Unit,
@@ -87,35 +86,20 @@ fun SettingsMenuCard(
                         fontWeight = FontWeight.SemiBold
                     )
                     Text(
-                        text = "%,d words".format(wordCount),
+                        text = if (canChangeWordList) "%,d words".format(wordCount) else "Locked during game",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
-                WordListChoiceRow(
-                    label = WordListOption.ENABLE.label,
-                    selected = settings.wordList == WordListOption.ENABLE,
-                    onClick = { onSelectWordList(WordListOption.ENABLE) }
-                )
-                WordListChoiceRow(
-                    label = WordListOption.COMMON.label,
-                    selected = settings.wordList == WordListOption.COMMON,
-                    onClick = { onSelectWordList(WordListOption.COMMON) }
-                )
-                WordListChoiceRow(
-                    label = settings.customWordListName ?: "Custom file…",
-                    selected = settings.wordList == WordListOption.CUSTOM,
-                    onClick = {
-                        if (settings.customWordListName != null && settings.wordList != WordListOption.CUSTOM) {
-                            onSelectWordList(WordListOption.CUSTOM)
-                        } else {
-                            onPickCustomFile()
-                        }
-                    },
-                    trailingActionLabel = if (settings.customWordListName != null) "Change" else null,
-                    onTrailingAction = onPickCustomFile
-                )
+                WordListOption.entries.forEach { option ->
+                    WordListChoiceRow(
+                        label = option.label,
+                        selected = settings.wordList == option,
+                        enabled = canChangeWordList,
+                        onClick = { onSelectWordList(option) }
+                    )
+                }
             }
 
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
@@ -154,18 +138,20 @@ fun SettingsMenuCard(
 private fun WordListChoiceRow(
     label: String,
     selected: Boolean,
-    onClick: () -> Unit,
-    trailingActionLabel: String? = null,
-    onTrailingAction: (() -> Unit)? = null
+    enabled: Boolean,
+    onClick: () -> Unit
 ) {
     val scheme = MaterialTheme.colorScheme
+    val contentAlpha = if (enabled) 1f else 0.55f
     Surface(
-        color = if (selected) scheme.primaryContainer else scheme.surfaceContainer,
-        contentColor = if (selected) scheme.onPrimaryContainer else scheme.onSurface,
+        color = if (selected) scheme.primaryContainer.copy(alpha = contentAlpha)
+        else scheme.surfaceContainer.copy(alpha = contentAlpha),
+        contentColor = if (selected) scheme.onPrimaryContainer.copy(alpha = contentAlpha)
+        else scheme.onSurface.copy(alpha = contentAlpha),
         shape = RoundedCornerShape(14.dp),
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(enabled = enabled, onClick = onClick)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp),
@@ -180,14 +166,6 @@ private fun WordListChoiceRow(
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
-            if (trailingActionLabel != null && onTrailingAction != null) {
-                TextButton(
-                    onClick = onTrailingAction,
-                    modifier = Modifier.height(30.dp)
-                ) {
-                    Text(trailingActionLabel, style = MaterialTheme.typography.labelMedium)
-                }
-            }
             if (selected) {
                 Icon(
                     imageVector = ScrabbleIcons.Check,
@@ -331,7 +309,7 @@ fun SwapTilesCard(
                     val selected = tile.id in selectedIds
                     Surface(
                         color = if (selected) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.surfaceContainer,
+                        else MaterialTheme.colorScheme.surfaceBright,
                         contentColor = if (selected) MaterialTheme.colorScheme.onPrimary
                         else MaterialTheme.colorScheme.onSurface,
                         shape = RoundedCornerShape(12.dp),
@@ -426,6 +404,51 @@ fun NewGameConfirmCard(
                 Spacer(modifier = Modifier.size(6.dp))
                 Button(onClick = onConfirm) {
                     Text("New game")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ExitConfirmCard(
+    hasActiveGame: Boolean,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = MaterialTheme.shapes.extraLarge,
+        tonalElevation = 6.dp,
+        shadowElevation = 18.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 28.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = "Exit Scrabble?",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = if (hasActiveGame) "Your game is saved automatically." else "Close the app?",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End
+            ) {
+                TextButton(onClick = onDismiss) {
+                    Text("Stay")
+                }
+                Spacer(modifier = Modifier.size(6.dp))
+                Button(onClick = onConfirm) {
+                    Text("Exit")
                 }
             }
         }
