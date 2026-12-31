@@ -29,19 +29,21 @@ jobs:
           yes | sdkmanager --licenses > /dev/null || true
           sdkmanager "platforms;android-37.1" "build-tools;36.0.0"
 
-      - name: Ensure ENABLE dictionary is bundled
+      - name: Ensure dictionaries are bundled
         run: |
           mkdir -p app/src/main/assets
-          if [ ! -f app/src/main/assets/enable1.txt ]; then
-            curl -fsSL https://raw.githubusercontent.com/dolph/dictionary/master/enable1.txt \
-              -o app/src/main/assets/enable1.txt
-          fi
-          wc -l app/src/main/assets/enable1.txt
+          for f in enable1.txt popular.txt; do
+            if [ ! -f "app/src/main/assets/$f" ]; then
+              curl -fsSL "https://raw.githubusercontent.com/dolph/dictionary/master/$f" \
+                -o "app/src/main/assets/$f"
+            fi
+          done
+          wc -l app/src/main/assets/*.txt
 
-      - name: Set up Gradle 9.5.0
+      - name: Set up Gradle 9.9.4
         uses: gradle/actions/setup-gradle@v6
         with:
-          gradle-version: "9.5.0"
+          gradle-version: "9.9.4"
 
       - name: Run unit tests & build debug APK
         run: gradle testDebugUnitTest assembleDebug --stacktrace
