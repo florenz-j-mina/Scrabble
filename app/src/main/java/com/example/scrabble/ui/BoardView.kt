@@ -577,7 +577,7 @@ private fun BoardCell(
                 Text(
                     text = label,
                     color = labelColor,
-                    fontSize = bonusTextSize,
+                    fontSize = bonusFontSize,
                     fontWeight = FontWeight.SemiBold
                 )
             }
